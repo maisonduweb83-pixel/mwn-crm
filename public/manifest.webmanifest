@@ -1,0 +1,14 @@
+{
+  "name": "Maison du Web Numérique",
+  "short_name": "MDWN",
+  "description": "Plateforme SaaS pour installateurs énergétiques : simulations, chiffrage, CRM et suivi terrain hors ligne.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090B10",
+  "theme_color": "#090B10",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
