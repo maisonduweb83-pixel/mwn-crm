@@ -1,5 +1,3 @@
-name: Deploy Edge Functions
-
 on:
   push:
     branches:
@@ -12,11 +10,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Supabase CLI
-        uses: supabase/setup-supabase@v2
+      - name: Install Supabase CLI
+        run: npm i -g supabase
 
       - name: Deploy functions
         run: supabase functions deploy
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_PROJECT_ID: iokkeilzurkraxzeyjyy
+          SUPABASE_PROJECT_ID: ${{ iokkeilzurkraxzeyjyy }}
