@@ -16,5 +16,5 @@ jobs:
       - name: Deploy functions
         run: supabase functions deploy
         env:
-          SUPABASE_ACCESS_TOKEN: ${{ sb_secret_9qQmXO_xEHKUeKWUlj5SEQ_7oE7Q2u5 }}
+          SUPABASE_ACCESS_TOKEN: ${{ eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlva2tlaWx6dXJrcmF4emV5anl5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NTk2ODE3MiwiZXhwIjoyMTExNTQ0MTcyfQ.6i8c7JTlkrhbp7UyxBXpTxnt570aO0PrW_0vydCcXgI }}
           SUPABASE_PROJECT_ID: $ iokkeilzurkraxzeyjyy 
