@@ -1,18 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, CreditCard, Minus, Plus, ShieldCheck, XCircle } from 'lucide-react';
+import { useAuth } from '../../state/AuthContext';
 import {
   SEAT_MAX,
   SEAT_MIN,
   SEAT_PRICE_MONTHLY_EUR,
-  annulerAbonnement,
   clampSeats,
   computeAnnualIndicative,
   computeMonthlyTotal,
   creerSessionPaiement,
+  fetchAbonnement,
   getAbonnement,
   type StatutAbonnement,
 } from '../../lib/billing';
 import { Badge, Button, Card, Modal } from '../../components/ui';
+import { toUserFacingMessage } from '../../lib/userErrors';
 
 const STATUT_CONFIG: Record<StatutAbonnement, { label: string; tone: 'green' | 'blue' | 'red' | 'amber' | 'neutral' }> = {
   actif: { label: 'Actif', tone: 'green' },
@@ -26,11 +28,20 @@ function formatEur(n: number): string {
 }
 
 export default function BillingManager() {
+  const { user } = useAuth();
   const [abo, setAbo] = useState(getAbonnement());
   const [seats, setSeats] = useState(() => clampSeats(getAbonnement().seats || 1));
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      const a = await fetchAbonnement();
+      setAbo(a);
+      setSeats(clampSeats(a.seats || 1));
+    })();
+  }, []);
 
   const statut = STATUT_CONFIG[abo.statut] ?? STATUT_CONFIG.essai;
   const peutResilier = abo.statut === 'actif' || abo.statut === 'essai';
@@ -41,26 +52,24 @@ export default function BillingManager() {
     setFeedback(null);
     setLoading(true);
     try {
-      const { url, mode } = await creerSessionPaiement(seats);
-      if (mode === 'stripe' && url) {
-        window.location.href = url;
+      const { mode } = await creerSessionPaiement(seats, { companyId: user?.companyId ?? user?.societeId, email: user?.email });
+      if (mode === 'paddle-link' || mode === 'paddle-overlay') {
         return;
       }
       setFeedback({
         type: 'err',
-        msg: 'Stripe réel non configuré. Ajoutez VITE_STRIPE_PUBLISHABLE_KEY et VITE_STRIPE_CHECKOUT_ENDPOINT, et configurez STRIPE_PRICE_SEAT côté serveur pour activer un abonnement réel.',
+        msg: 'Le paiement en ligne n’est pas encore activé. Vous pouvez gérer les places ici ; le paiement sera disponible dès activation du service.',
       });
-    } catch {
-      setFeedback({ type: 'err', msg: 'Impossible de démarrer le paiement. Réessayez.' });
+    } catch (e) {
+      setFeedback({ type: 'err', msg: toUserFacingMessage(e, 'Le paiement n’a pas pu être traité. Réessayez.') });
     } finally {
       setLoading(false);
     }
   };
 
   const confirmerResiliation = () => {
-    setAbo(annulerAbonnement());
     setConfirmOpen(false);
-    setFeedback({ type: 'ok', msg: 'Abonnement résilié. Le renouvellement est arrêté. Pour un abonnement réel, synchronisez la résiliation via Stripe/webhook serveur.' });
+    setFeedback({ type: 'err', msg: 'La résiliation en ligne n’est pas disponible depuis cet écran. Aucun changement n’a été effectué.' });
   };
 
   return (
@@ -68,7 +77,7 @@ export default function BillingManager() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-lg font-black tracking-tight text-white">Facturation & abonnement</p>
-          <p className="mt-1 text-sm text-slate-400">Modèle unifié : 69 € / siège / mois. Ajustez le nombre de sièges et gérez la résiliation.</p>
+          <p className="mt-1 text-sm text-slate-400">Modèle unifié : 69 € / siège / mois. Ajustez le nombre de sièges et consultez le statut de votre abonnement.</p>
         </div>
         <Badge tone={statut.tone}>{statut.label}</Badge>
       </div>
@@ -114,12 +123,12 @@ export default function BillingManager() {
         </div>
         <div className="mt-4 flex items-start gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-xs leading-relaxed text-slate-500">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" aria-hidden />
-          <p>La résiliation stoppe le renouvellement. Pour un abonnement réel, configurez Stripe et synchronisez la résiliation côté serveur/webhook. Les données commerciales restent conservées.</p>
+          <p>La résiliation en ligne n’est pas encore disponible. Vos données commerciales restent conservées.</p>
         </div>
       </Card>
 
       <Card className="p-5 sm:p-6">
-        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#F0D98A]">Configurer les sièges</p>
+        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#7DD3FC]">Configurer les sièges</p>
         <h3 className="mt-2 text-xl font-black text-white">Tarification dynamique par siège</h3>
         <p className="mt-1 text-sm text-slate-400">Même offre complète pour tous. Pas de palier fixe, pas de remise inventée.</p>
 
@@ -193,19 +202,19 @@ export default function BillingManager() {
       </Card>
 
       <p className="text-xs text-slate-500">
-        Paiement réel via Stripe : configurez <code className="rounded bg-white/5 px-1 py-0.5 text-slate-400">VITE_STRIPE_PUBLISHABLE_KEY</code>, <code className="rounded bg-white/5 px-1 py-0.5 text-slate-400">VITE_STRIPE_CHECKOUT_ENDPOINT</code> et côté serveur <code className="rounded bg-white/5 px-1 py-0.5 text-slate-400">STRIPE_PRICE_SEAT</code>.
+        Le paiement en ligne sera disponible dès son activation. En attendant, vous pouvez gérer vos places et votre abonnement depuis cet écran.
       </p>
 
       <Modal
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
-        title="Résilier / arrêter l’abonnement ?"
-        description="Cette action arrête le renouvellement de votre abonnement. Les données commerciales, prospects, ventes et statistiques sont conservées."
+        title="Résiliation en ligne indisponible"
+        description="La résiliation en ligne n’est pas encore disponible depuis cet écran. Aucune modification ne sera apportée à votre abonnement."
         tone="danger"
         footer={
           <>
             <Button variant="secondary" onClick={() => setConfirmOpen(false)}>Conserver l’abonnement</Button>
-            <Button variant="danger" icon={XCircle} onClick={confirmerResiliation}>Confirmer la résiliation</Button>
+            <Button variant="danger" icon={XCircle} onClick={confirmerResiliation}>J’ai compris</Button>
           </>
         }
       >

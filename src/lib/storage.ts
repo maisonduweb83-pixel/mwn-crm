@@ -5,6 +5,12 @@ export const LS = {
   sims: `${PREFIX}sims.v1`,
   prospects: `${PREFIX}prospects.v1`,
   session: `${PREFIX}session.v1`,
+  appointments: `${PREFIX}appointments.v1`,
+  proposals: `${PREFIX}proposals.v1`,
+  sales: `${PREFIX}sales.v1`,
+  invoices: `${PREFIX}invoices.v1`,
+  payments: `${PREFIX}payments.v1`,
+  audit: `${PREFIX}audit.v1`,
 };
 
 /**
@@ -32,7 +38,7 @@ export function migrateLegacyStorage(): void {
 }
 
 export const genId = (): string =>
-  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 15).padEnd(15, '0');
 
 export function loadJSON<T>(key: string, fallback: T): T {
   try {

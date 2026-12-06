@@ -1,198 +1,241 @@
-import { getSupabaseClient } from './supabase';
-import { loadJSON, saveJSON, LS } from './storage';
+import { pb, isPocketBaseConfigured, getCurrentCompanyId, pbListAll } from './pb';
+import { loadJSON, saveJSON, LS, genId } from './storage';
+import { normalizeCoords } from './geocode';
 import type { Prospect, Simulation } from '../types';
 
-async function getAuthUserId(): Promise<string | null> {
-  const sb = getSupabaseClient();
-  if (!sb) return null;
-  const { data } = await sb.auth.getUser();
-  return data.user?.id ?? null;
+const knownProspectIds = new Set<string>();
+const knownSimIds = new Set<string>();
+
+function companyFilter(cid?: string | null): string {
+  const c = cid ?? getCurrentCompanyId();
+  return c ? `companyId="${c}"` : '';
 }
 
-function splitContactName(contactName?: string | null): { prenom: string; nom: string } {
-  const raw = (contactName ?? '').trim();
-  if (!raw) return { prenom: '', nom: '' };
-  const parts = raw.split(/\s+/);
-  if (parts.length === 1) return { prenom: parts[0], nom: '' };
-  return { prenom: parts[0], nom: parts.slice(1).join(' ') };
+function isValidPbId(id: string | undefined): id is string {
+  return Boolean(id && /^[a-z0-9]{15}$/.test(id));
 }
 
-function mapProspectFromDb(r: any): Prospect {
-  const { prenom, nom } = splitContactName(r.contact_name);
+function normalizeProspect(r: any): Prospect {
+  const { lat, lng } = normalizeCoords(r.lat, r.lng);
+  const createdAt = typeof r.createdAt === 'number' && r.createdAt > 0
+    ? r.createdAt
+    : (r.created ? new Date(r.created).getTime() : Date.now());
+  const updatedAt = typeof r.updatedAt === 'number' && r.updatedAt > 0
+    ? r.updatedAt
+    : (r.updated ? new Date(r.updated).getTime() : createdAt);
   return {
-    id: r.id,
-    nom: nom || r.nom || '',
-    prenom: prenom || r.prenom || '',
-    telephone: r.phone ?? r.telephone ?? '',
-    commune: r.company_name ?? r.commune ?? '',
-    statut: (r.status as Prospect['statut']) ?? 'nouveau',
-    createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
-    simulationId: r.simulation_id ?? undefined,
-    ownerId: r.assigned_to ?? r.created_by ?? r.owner_id ?? undefined,
-    societeId: r.company_id ?? r.societe_id ?? undefined,
-    companyId: r.company_id ?? undefined,
-    assignedTo: r.assigned_to ?? null,
-    createdBy: r.created_by ?? undefined,
-    email: r.email ?? undefined,
-    notes: r.notes ?? undefined,
-    companyName: r.company_name ?? undefined,
-  };
+    ...r,
+    commune: r.commune || r.ville || '',
+    lat,
+    lng,
+    locationStatus: lat != null && lng != null ? 'ok' : (r.locationStatus || undefined),
+    createdAt,
+    updatedAt,
+  } as Prospect;
 }
 
-function mapSimulationFromDb(r: any): Simulation {
-  const inputs = (r.inputs ?? {}) as Record<string, any>;
-  const results = r.results ?? r.resultats ?? undefined;
-  const clientFromInputs = inputs.client ?? {};
-  const logementFromInputs = inputs.logement ?? {};
+function normalizeSimulation(r: any): Simulation {
+  const { lat, lng } = normalizeCoords(r.lat, r.lng);
+  const createdAt = typeof r.createdAt === 'number' && r.createdAt > 0
+    ? r.createdAt
+    : (r.created ? new Date(r.created).getTime() : Date.now());
+  const updatedAt = typeof r.updatedAt === 'number' && r.updatedAt > 0
+    ? r.updatedAt
+    : (r.updated ? new Date(r.updated).getTime() : createdAt);
   return {
-    id: r.id,
-    client: {
-      nom: clientFromInputs.nom ?? r.prospect_name?.split(/\s+/).slice(1).join(' ') ?? r.client_nom ?? '',
-      prenom: clientFromInputs.prenom ?? r.prospect_name?.split(/\s+/)[0] ?? r.client_prenom ?? '',
-      telephone: clientFromInputs.telephone ?? r.prospect_phone ?? r.client_telephone ?? '',
-      adresse: clientFromInputs.adresse ?? r.client_adresse ?? '',
-      codePostal: clientFromInputs.codePostal ?? r.client_code_postal ?? '',
-      ville: clientFromInputs.ville ?? r.client_ville ?? '',
-      email: clientFromInputs.email ?? r.prospect_email ?? undefined,
-    },
-    logement: {
-      type: logementFromInputs.type ?? (r.logement_type as Simulation['logement']['type']) ?? 'maison',
-      surface: logementFromInputs.surface ?? r.surface ?? 0,
-      occupants: logementFromInputs.occupants ?? r.occupants ?? 0,
-      anneeConstruction: logementFromInputs.anneeConstruction ?? '',
-      proprietaire: logementFromInputs.proprietaire ?? true,
-      chauffageActuel: logementFromInputs.chauffageActuel ?? '',
-      eauChaudeActuel: logementFromInputs.eauChaudeActuel ?? '',
-    },
-    solutions: inputs.solutions ?? r.solutions ?? [],
-    pacVariant: inputs.pacVariant ?? undefined,
-    statut: (r.statut as Simulation['statut']) ?? (r.status as Simulation['statut']) ?? 'en-cours',
-    etape: inputs.etape ?? r.etape ?? 1,
-    createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now(),
-    updatedAt: r.updated_at ? new Date(r.updated_at).getTime() : Date.now(),
-    resultats: results,
-    options: inputs.options ?? r.options ?? [],
-    ownerId: r.assigned_to ?? r.created_by ?? r.owner_id ?? undefined,
-    societeId: r.company_id ?? r.societe_id ?? undefined,
-    companyId: r.company_id ?? undefined,
-    assignedTo: r.assigned_to ?? null,
-    createdBy: r.created_by ?? undefined,
-    prospectId: r.prospect_id ?? undefined,
-  };
+    ...r,
+    client: r.client ?? { nom: '', prenom: '', telephone: '', adresse: '', codePostal: '', ville: '' },
+    logement: r.logement ?? { type: 'maison', surface: 120, occupants: 2, anneeConstruction: '', proprietaire: true, chauffageActuel: '', eauChaudeActuel: '' },
+    solutions: Array.isArray(r.solutions) ? r.solutions : [],
+    options: Array.isArray(r.options) ? r.options : [],
+    lat,
+    lng,
+    locationStatus: lat != null && lng != null ? 'ok' : (r.locationStatus || undefined),
+    createdAt,
+    updatedAt,
+  } as Simulation;
 }
 
-/* ------------------------------------------------------------------ */
-/* Prospects                                                           */
-/* ------------------------------------------------------------------ */
-
-export async function fetchProspects(): Promise<Prospect[]> {
-  const sb = getSupabaseClient();
-  if (sb) {
-    const { data, error } = await sb.from('prospects').select('*').order('created_at', { ascending: false });
-    if (error) {
-      console.warn('[MDWN] fetchProspects:', error.message);
-      return loadJSON<Prospect[]>(LS.prospects, []);
-    }
-    return (data ?? []).map(mapProspectFromDb);
+export async function fetchProspects(companyId?: string): Promise<Prospect[]> {
+  const local = loadJSON<Prospect[]>(LS.prospects, []);
+  if (!isPocketBaseConfigured || !pb.authStore.isValid) {
+    const cid = companyId ?? getCurrentCompanyId();
+    return cid ? local.filter((p: any) => !p.companyId || p.companyId === cid) : local;
   }
-  return loadJSON<Prospect[]>(LS.prospects, []);
+  const cid = companyId ?? getCurrentCompanyId();
+  try {
+    const filter = companyFilter(cid);
+    const remote = (await pbListAll<any>('prospects', { perPage: 500, filter: filter || undefined, sort: '-updated' })).map(normalizeProspect);
+    remote.forEach((p) => knownProspectIds.add(p.id));
+    saveJSON(LS.prospects, remote);
+    return remote;
+  } catch (e) {
+    console.warn('[MDWN] fetchProspects pb:', e);
+    return cid ? local.filter((p: any) => !p.companyId || p.companyId === cid) : local;
+  }
 }
 
 export async function persistProspect(p: Prospect): Promise<void> {
-  const sb = getSupabaseClient();
-  if (sb) {
-    const uid = await getAuthUserId();
-    const payload: Record<string, unknown> = {
-      id: p.id,
-      company_id: p.companyId ?? p.societeId,
-      contact_name: `${p.prenom ?? ''} ${p.nom ?? ''}`.trim() || 'Prospect',
-      company_name: p.companyName ?? p.commune ?? null,
-      email: p.email ?? null,
-      phone: p.telephone ?? null,
-      status: p.statut ?? 'nouveau',
-      notes: p.notes ?? null,
-      assigned_to: p.assignedTo ?? p.ownerId ?? uid,
-      created_by: p.createdBy ?? uid,
-      created_at: new Date(p.createdAt).toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    // Remove undefined company_id to avoid RLS/constraint errors; let DB reject if missing
-    if (!payload.company_id) delete payload.company_id;
-    const { error } = await sb.from('prospects').upsert(payload);
-    if (error) {
-      console.warn('[MDWN] persistProspect:', error.message);
-      throw error;
+  const id = isValidPbId(p.id) ? p.id : genId();
+  const payload = {
+    ...p,
+    id,
+    updatedAt: Date.now(),
+    companyId: p.companyId ?? getCurrentCompanyId() ?? undefined,
+  };
+  if (!payload.companyId) throw new Error('Organisation introuvable pour l’enregistrement du prospect.');
+  if (isPocketBaseConfigured && pb.authStore.isValid && payload.companyId) {
+    if (knownProspectIds.has(id)) {
+      try {
+        await pb.collection('prospects').update(id, payload as any);
+      } catch {
+        knownProspectIds.delete(id);
+        try {
+          await pb.collection('prospects').create(payload as any);
+          knownProspectIds.add(id);
+        } catch (e) {
+          throw e instanceof Error ? e : new Error('Échec de la sauvegarde du prospect.');
+        }
+      }
+    } else {
+      try {
+      await pb.collection('prospects').create(payload as any);
+      knownProspectIds.add(id);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error('Échec de la sauvegarde du prospect.');
+      }
     }
-    return;
   }
   const list = loadJSON<Prospect[]>(LS.prospects, []);
-  const i = list.findIndex((x) => x.id === p.id);
-  if (i >= 0) list[i] = p; else list.unshift(p);
+  const i = list.findIndex((x) => x.id === p.id || x.id === id);
+  if (i >= 0) list[i] = payload as Prospect; else list.unshift(payload as Prospect);
   saveJSON(LS.prospects, list);
 }
 
-/* ------------------------------------------------------------------ */
-/* Simulations                                                         */
-/* ------------------------------------------------------------------ */
-
-export async function fetchSimulations(): Promise<Simulation[]> {
-  const sb = getSupabaseClient();
-  if (sb) {
-    const { data, error } = await sb.from('simulations').select('*').order('created_at', { ascending: false });
-    if (error) {
-      console.warn('[MDWN] fetchSimulations:', error.message);
-      return loadJSON<Simulation[]>(LS.sims, []);
-    }
-    return (data ?? []).map(mapSimulationFromDb);
+export async function fetchSimulations(companyId?: string): Promise<Simulation[]> {
+  const local = loadJSON<Simulation[]>(LS.sims, []);
+  if (!isPocketBaseConfigured || !pb.authStore.isValid) {
+    const cid = companyId ?? getCurrentCompanyId();
+    return cid ? local.filter((p: any) => !p.companyId || p.companyId === cid) : local;
   }
-  return loadJSON<Simulation[]>(LS.sims, []);
+  const cid = companyId ?? getCurrentCompanyId();
+  try {
+    const filter = companyFilter(cid);
+    const remote = (await pbListAll<any>('simulation', { perPage: 500, filter: filter || undefined, sort: '-updated' })).map(normalizeSimulation);
+    remote.forEach((s) => knownSimIds.add(s.id));
+    saveJSON(LS.sims, remote);
+    return remote;
+  } catch (e) {
+    console.warn('[MDWN] fetchSimulations pb:', e);
+    return cid ? local.filter((p: any) => !p.companyId || p.companyId === cid) : local;
+  }
 }
 
 export async function persistSimulation(s: Simulation): Promise<void> {
-  const sb = getSupabaseClient();
-  if (sb) {
-    const uid = await getAuthUserId();
-    const amountHt = Number(s.resultats?.[0]?.coutInstallationEuros ?? s.resultats?.[0]?.investissement ?? 0) || 0;
-    const vatRate = 0.055; // default; real rate depends on solution
-    const vatAmount = amountHt * vatRate;
-    const payload: Record<string, unknown> = {
-      id: s.id,
-      company_id: s.companyId ?? s.societeId,
-      prospect_id: s.prospectId ?? null,
-      prospect_name: `${s.client.prenom ?? ''} ${s.client.nom ?? ''}`.trim() || 'Client',
-      prospect_company: s.client.ville ?? null,
-      prospect_email: s.client.email ?? null,
-      prospect_phone: s.client.telephone ?? null,
-      simulation_type: s.solutions[0] ?? 'pv',
-      inputs: {
-        client: s.client,
-        logement: s.logement,
-        solutions: s.solutions,
-        pacVariant: s.pacVariant,
-        etape: s.etape,
-        options: s.options,
-        statut: s.statut,
-      },
-      results: s.resultats ?? [],
-      amount_ht: amountHt,
-      vat_rate: vatRate,
-      vat_amount: vatAmount,
-      total_ttc: amountHt + vatAmount,
-      assigned_to: s.assignedTo ?? s.ownerId ?? uid,
-      created_by: s.createdBy ?? uid,
-      created_at: new Date(s.createdAt).toISOString(),
-      updated_at: new Date(s.updatedAt).toISOString(),
-    };
-    if (!payload.company_id) delete payload.company_id;
-    const { error } = await sb.from('simulations').upsert(payload);
-    if (error) {
-      console.warn('[MDWN] persistSimulation:', error.message);
-      throw error;
+  const id = isValidPbId(s.id) ? s.id : genId();
+  const payload = {
+    ...s,
+    id,
+    updatedAt: Date.now(),
+    companyId: s.companyId ?? getCurrentCompanyId() ?? undefined,
+  };
+  if (!payload.companyId) throw new Error('Organisation introuvable pour l’enregistrement de la simulation.');
+  if (isPocketBaseConfigured && pb.authStore.isValid && payload.companyId) {
+    if (knownSimIds.has(id)) {
+      try {
+        await pb.collection('simulation').update(id, payload as any);
+      } catch {
+        knownSimIds.delete(id);
+        try {
+          await pb.collection('simulation').create(payload as any);
+          knownSimIds.add(id);
+        } catch (e) {
+          throw e instanceof Error ? e : new Error('Échec de la sauvegarde de la simulation.');
+        }
+      }
+    } else {
+      try {
+      await pb.collection('simulation').create(payload as any);
+      knownSimIds.add(id);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error('Échec de la sauvegarde de la simulation.');
+      }
     }
-    return;
   }
   const list = loadJSON<Simulation[]>(LS.sims, []);
-  const i = list.findIndex((x) => x.id === s.id);
-  if (i >= 0) list[i] = s; else list.unshift(s);
+  const i = list.findIndex((x) => x.id === s.id || x.id === id);
+  if (i >= 0) list[i] = payload as Simulation; else list.unshift(payload as Simulation);
   saveJSON(LS.sims, list);
+}
+
+export async function deleteProspect(id: string): Promise<void> {
+  saveJSON(LS.prospects, loadJSON<Prospect[]>(LS.prospects, []).filter((p) => p.id !== id));
+  knownProspectIds.delete(id);
+  if (isPocketBaseConfigured && pb.authStore.isValid) {
+    try { await pb.collection('prospects').delete(id); } catch (e) { console.warn('[MDWN] deleteProspect pb:', e); }
+  }
+}
+
+export async function deleteSimulation(id: string): Promise<void> {
+  saveJSON(LS.sims, loadJSON<Simulation[]>(LS.sims, []).filter((s) => s.id !== id));
+  knownSimIds.delete(id);
+  if (isPocketBaseConfigured && pb.authStore.isValid) {
+    try { await pb.collection('simulation').delete(id); } catch (e) { console.warn('[MDWN] deleteSimulation pb:', e); }
+  }
+}
+
+export function subscribeProspects(cb: (items: Prospect[]) => void, companyId?: string): () => void {
+  const cid = companyId ?? getCurrentCompanyId();
+  const emitLocal = () => {
+    const local = loadJSON<Prospect[]>(LS.prospects, []);
+    cb(cid ? local.filter((p: any) => !p.companyId || p.companyId === cid) : local);
+  };
+  emitLocal();
+  if (!isPocketBaseConfigured || !pb.authStore.isValid) return () => {};
+  let lastJson = '';
+  const handler = async () => {
+    try {
+      const filter = companyFilter(cid);
+      const remote = (await pbListAll<any>('prospects', { perPage: 500, filter: filter || undefined, sort: '-updated' })).map(normalizeProspect);
+      remote.forEach((p) => knownProspectIds.add(p.id));
+      const j = JSON.stringify(remote);
+      if (j === lastJson) return;
+      lastJson = j;
+      saveJSON(LS.prospects, remote);
+      cb(remote);
+    } catch (e) {
+      console.warn('[MDWN] subscribeProspects pb:', e);
+    }
+  };
+  void handler();
+  pb.collection('prospects').subscribe('*', () => { void handler(); }).catch(() => {});
+  return () => { pb.collection('prospects').unsubscribe('*').catch(() => {}); };
+}
+
+export function subscribeSimulations(cb: (items: Simulation[]) => void, companyId?: string): () => void {
+  const cid = companyId ?? getCurrentCompanyId();
+  const emitLocal = () => {
+    const local = loadJSON<Simulation[]>(LS.sims, []);
+    cb(cid ? local.filter((p: any) => !p.companyId || p.companyId === cid) : local);
+  };
+  emitLocal();
+  if (!isPocketBaseConfigured || !pb.authStore.isValid) return () => {};
+  let lastJson = '';
+  const handler = async () => {
+    try {
+      const filter = companyFilter(cid);
+      const remote = (await pbListAll<any>('simulation', { perPage: 500, filter: filter || undefined, sort: '-updated' })).map(normalizeSimulation);
+      remote.forEach((s) => knownSimIds.add(s.id));
+      const j = JSON.stringify(remote);
+      if (j === lastJson) return;
+      lastJson = j;
+      saveJSON(LS.sims, remote);
+      cb(remote);
+    } catch (e) {
+      console.warn('[MDWN] subscribeSimulations pb:', e);
+    }
+  };
+  void handler();
+  pb.collection('simulation').subscribe('*', () => { void handler(); }).catch(() => {});
+  return () => { pb.collection('simulation').unsubscribe('*').catch(() => {}); };
 }

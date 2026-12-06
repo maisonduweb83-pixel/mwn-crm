@@ -10,20 +10,20 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:all": "npm test && npm run test:e2e",
-    "server:stripe": "node server/stripe-checkout.mjs"
+    "server:paddle": "node --env-file-if-exists=server/.env.local server/paddle-checkout.mjs"
   },
   "dependencies": {
     "@sentry/react": "^11.20.0",
-    "@supabase/supabase-js": "^2.119.2",
+    "firebase": "^13.4.0",
     "gsap": "^3.15.1",
     "jspdf": "^3.0.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.454.0",
     "motion": "^14.14.0",
+    "pocketbase": "^0.29.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-leaflet": "^4.2.1",
-    "stripe": "^23.2.0"
+    "react-leaflet": "^4.2.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
@@ -32,6 +32,7 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "firebase-admin": "^14.5.1",
     "tailwindcss": "^4.1.11",
     "typescript": "^5.6.3",
     "vite": "^5.4.8",

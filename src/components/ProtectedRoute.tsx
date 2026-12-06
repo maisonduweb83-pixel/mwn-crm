@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { LockKeyhole } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
+import BrandLogo from './BrandLogo';
+import AuthInspiration, { AuthLoadingScreen } from './AuthInspiration';
+import { toUserFacingMessage } from '../lib/userErrors';
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -14,7 +17,7 @@ export default function ProtectedRoute({ children, redirectTo }: ProtectedRouteP
   const [googleLoading, setGoogleLoading] = useState(false);
 
   if (loading) {
-    return <div className="grid min-h-full place-items-center bg-[#090B10] text-slate-400">Chargement…</div>;
+    return <AuthLoadingScreen message="Chargement de votre espace…" />;
   }
 
   if (user) return <>{children}</>;
@@ -31,22 +34,21 @@ export default function ProtectedRoute({ children, redirectTo }: ProtectedRouteP
       if (target) sessionStorage.setItem('mdwn.auth.redirect', target);
       await signInWithGoogle();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Connexion Google impossible.');
+      setError(toUserFacingMessage(e, 'La connexion avec Google est momentanément indisponible.'));
       setGoogleLoading(false);
     }
   };
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-[#090B10] px-5 py-10 text-slate-100">
+    <div className="flex min-h-full items-center justify-center bg-[#090B10]/55 px-5 py-10 text-slate-100">
+      {googleLoading && <AuthLoadingScreen message="Redirection vers Google…" />}
       <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[#111520] p-6 shadow-[0_30px_80px_-30px_rgba(37,99,235,0.45)]">
-        <div className="flex items-center gap-2.5">
-          <span className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-[#2563EB] via-[#38BDF8] to-[#D4AF37] p-px">
-            <span className="grid h-full w-full place-items-center rounded-[11px] bg-[#090B10] text-sm font-black text-white">M</span>
-          </span>
-          <div>
-            <p className="text-sm font-bold text-white">Maison du Web Numérique</p>
-            <p className="text-[11px] text-slate-500">Accès sécurisé</p>
-          </div>
+        <div className="flex items-center justify-between gap-3">
+          <BrandLogo size="md" />
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Accès sécurisé</p>
+        </div>
+        <div className="mt-5 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-4">
+          <AuthInspiration className="text-sm sm:text-[15px]" />
         </div>
         <h1 className="mt-5 text-xl font-black text-white">Connectez-vous pour accéder à l’outil</h1>
         <p className="mt-1 text-sm text-slate-400">Connexion simple en un clic. Vous serez redirigé vers l’outil demandé après validation.</p>

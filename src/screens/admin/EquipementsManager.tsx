@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Package, Pencil, Plus, Trash2 } from 'lucide-react';
-import { fetchEquipements, persistEquipement, deleteEquipement, CATEGORIE_LABELS, type Equipement, type CategorieEquipement } from '../../lib/equipements';
+import { fetchEquipements, persistEquipement, deleteEquipement, CATEGORIE_LABELS, formatCaracteristiques, parseCaracteristiques, type Equipement, type CategorieEquipement } from '../../lib/equipements';
+import { genId } from '../../lib/storage';
 import { Badge, Button, Card, EmptyState, fieldClass } from '../../components/ui';
+import { toUserFacingMessage } from '../../lib/userErrors';
 
 const CATEGORIES: CategorieEquipement[] = ['pv', 'pac-air-eau', 'pac-air-air', 'ballon', 'onduleur', 'batterie', 'accessoire'];
 
@@ -10,6 +12,8 @@ export default function EquipementsManager() {
   const [list, setList] = useState<Equipement[]>(() => fetchEquipements());
   const [editing, setEditing] = useState<Equipement | null>(null);
   const [form, setForm] = useState({ fabricant: '', modele: '', categorie: 'pv' as CategorieEquipement, prixAchat: 0, prixVente: 0, fournisseur: '', caracteristiques: '', actif: true, aVendre: true });
+  const [formError, setFormError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   const reload = () => setList(fetchEquipements());
   const filtered = categorie === 'all' ? list : list.filter((e) => e.categorie === categorie);
@@ -17,27 +21,55 @@ export default function EquipementsManager() {
   const startNew = () => {
     setEditing(null);
     setForm({ fabricant: '', modele: '', categorie: 'pv', prixAchat: 0, prixVente: 0, fournisseur: '', caracteristiques: '', actif: true, aVendre: true });
+    setFormError(null);
   };
 
   const startEdit = (e: Equipement) => {
     setEditing(e);
-    setForm({ fabricant: e.fabricant, modele: e.modele, categorie: e.categorie, prixAchat: e.prixAchat, prixVente: e.prixVente, fournisseur: e.fournisseur, caracteristiques: JSON.stringify(e.caracteristiques), actif: e.actif ?? true, aVendre: e.aVendre ?? true });
+    setFormError(null);
+    setForm({ fabricant: e.fabricant, modele: e.modele, categorie: e.categorie, prixAchat: e.prixAchat, prixVente: e.prixVente, fournisseur: e.fournisseur, caracteristiques: formatCaracteristiques(e.caracteristiques), actif: e.actif ?? true, aVendre: e.aVendre ?? true });
   };
 
   const save = () => {
-    if (!form.fabricant.trim() || !form.modele.trim()) return;
-    let carac: Record<string, string | number> = {};
-    try { carac = form.caracteristiques.trim() ? JSON.parse(form.caracteristiques) : {}; } catch { carac = {}; }
-    const e: Equipement = editing
-      ? { ...editing, ...form, caracteristiques: carac }
-      : { id: 'eq_' + Math.random().toString(36).slice(2, 10), ...form, caracteristiques: carac, createdAt: Date.now() };
-    persistEquipement(e);
-    reload();
-    startNew();
+    setFormError(null);
+    setFeedback(null);
+    if (!form.fabricant.trim() || !form.modele.trim()) {
+      setFormError('Renseignez le fabricant et le modèle.');
+      return;
+    }
+    try {
+      const e: Equipement = editing
+        ? { ...editing, ...form, caracteristiques: parseCaracteristiques(form.caracteristiques) }
+        : { id: genId(), ...form, caracteristiques: parseCaracteristiques(form.caracteristiques), createdAt: Date.now() };
+      persistEquipement(e);
+      reload();
+      startNew();
+      setFeedback(editing ? 'Équipement modifié.' : 'Équipement ajouté.');
+    } catch (error) {
+      setFormError(toUserFacingMessage(error, "Impossible d'enregistrer l'équipement."));
+    }
   };
 
-  const remove = (id: string) => { deleteEquipement(id); reload(); };
-  const toggle = (e: Equipement, key: 'actif' | 'aVendre') => { persistEquipement({ ...e, [key]: !e[key] }); reload(); };
+  const remove = (e: Equipement) => {
+    if (!window.confirm(`Supprimer ${e.fabricant} ${e.modele} du catalogue ?`)) return;
+    setFeedback(null);
+    try {
+      deleteEquipement(e.id);
+      reload();
+      setFeedback('Équipement supprimé.');
+    } catch (error) {
+      setFeedback(toUserFacingMessage(error, "Impossible de supprimer l'équipement."));
+    }
+  };
+  const toggle = (e: Equipement, key: 'actif' | 'aVendre') => {
+    setFeedback(null);
+    try {
+      persistEquipement({ ...e, [key]: !e[key] });
+      reload();
+    } catch (error) {
+      setFeedback(toUserFacingMessage(error, "Impossible de modifier l'équipement."));
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -57,6 +89,7 @@ export default function EquipementsManager() {
 
       <Card className="p-5">
         <p className="text-sm font-bold text-white">{editing ? 'Modifier un équipement' : 'Nouvel équipement / produit'}</p>
+        {formError && <p role="alert" className="mt-3 rounded-xl border border-red-400/20 bg-red-500/10 p-3 text-sm text-red-200">{formError}</p>}
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <select value={form.categorie} onChange={(e) => setForm({ ...form, categorie: e.target.value as CategorieEquipement })} className={fieldClass}>
             {CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORIE_LABELS[c]}</option>)}
@@ -66,7 +99,10 @@ export default function EquipementsManager() {
           <input placeholder="Fournisseur" value={form.fournisseur} onChange={(e) => setForm({ ...form, fournisseur: e.target.value })} className={fieldClass} />
           <input type="number" placeholder="Prix achat (€)" value={form.prixAchat} onChange={(e) => setForm({ ...form, prixAchat: Number(e.target.value) || 0 })} className={fieldClass} />
           <input type="number" placeholder="Prix vente (€)" value={form.prixVente} onChange={(e) => setForm({ ...form, prixVente: Number(e.target.value) || 0 })} className={fieldClass} />
-          <input className={`${fieldClass} sm:col-span-2`} placeholder='Caractéristiques JSON (ex. {"puissance":8,"scop":4.2})' value={form.caracteristiques} onChange={(e) => setForm({ ...form, caracteristiques: e.target.value })} />
+          <label className="sm:col-span-2">
+            <span className="mb-1 block text-xs font-semibold text-slate-400">Caractéristiques (une par ligne : nom : valeur)</span>
+            <textarea className={`${fieldClass} min-h-24`} placeholder={'Puissance : 8 kW\nSCOP : 4,2'} value={form.caracteristiques} onChange={(e) => setForm({ ...form, caracteristiques: e.target.value })} />
+          </label>
           <label className="flex items-center gap-2 text-sm font-semibold text-slate-300"><input type="checkbox" checked={form.actif} onChange={(e) => setForm({ ...form, actif: e.target.checked })} className="h-4 w-4 accent-[#38BDF8]" /> Actif</label>
           <label className="flex items-center gap-2 text-sm font-semibold text-slate-300"><input type="checkbox" checked={form.aVendre} onChange={(e) => setForm({ ...form, aVendre: e.target.checked })} className="h-4 w-4 accent-[#38BDF8]" /> À vendre</label>
         </div>
@@ -75,6 +111,7 @@ export default function EquipementsManager() {
           {editing && <Button variant="secondary" onClick={startNew}>Annuler</Button>}
         </div>
       </Card>
+      {feedback && <p role="status" className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm text-slate-300">{feedback}</p>}
 
       <div className="flex flex-col gap-2">
         {filtered.map((e) => (
@@ -91,7 +128,7 @@ export default function EquipementsManager() {
               <Button variant="secondary" size="sm" onClick={() => toggle(e, 'actif')}>{e.actif ? 'Désactiver' : 'Activer'}</Button>
               <Button variant="secondary" size="sm" onClick={() => toggle(e, 'aVendre')}>{e.aVendre ? 'Retirer vente' : 'Mettre en vente'}</Button>
               <Button variant="secondary" size="sm" icon={Pencil} onClick={() => startEdit(e)}>Modifier</Button>
-              <Button variant="danger" size="sm" icon={Trash2} onClick={() => remove(e.id)}>Supprimer</Button>
+              <Button variant="danger" size="sm" icon={Trash2} onClick={() => remove(e)}>Supprimer</Button>
             </div>
           </Card>
         ))}

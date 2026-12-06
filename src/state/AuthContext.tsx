@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { AuthUser } from '../lib/auth';
-import { restoreSession, signIn, signUp, signOut, onAuthChange, signInWithGoogle } from '../lib/auth';
+import { restoreSession, signIn, signUp, signOut, onAuthChange, signInWithGoogle, refreshAuthClaims } from '../lib/auth';
+import { markCommercialOffline } from '../lib/tracking';
+import { pb } from '../lib/pb';
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -9,6 +11,7 @@ interface AuthContextValue {
   signUp: (email: string, password: string, prenom: string, nom: string) => Promise<AuthUser>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
+  refreshAuth: () => Promise<AuthUser | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -37,10 +40,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const persistSignupIntent = (u: AuthUser | null) => {
     if (!u) return;
-    const seats = sessionStorage.getItem('mdwn.signup.seats');
-    if (seats) {
-      localStorage.setItem(`mdwn.signup.intent.${u.id}`, JSON.stringify({ seats: Number(seats), email: u.email, savedAt: new Date().toISOString() }));
-    }
     const redirect = sessionStorage.getItem('mdwn.auth.redirect');
     if (redirect) {
       sessionStorage.removeItem('mdwn.auth.redirect');
@@ -61,7 +60,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return u;
     },
     signUp: async (email, password, prenom, nom) => {
+      const seatsRaw = sessionStorage.getItem('mdwn.signup.seats');
+      const seatsRequested = seatsRaw ? Math.max(1, Math.min(500, Math.floor(Number(seatsRaw)))) : 1;
       const u = await signUp(email, password, prenom, nom);
+      try {
+        await pb.collection('signup_intents').create({
+          uid: u.id,
+          email: (u.email || email).toLowerCase(),
+          firstName: prenom,
+          lastName: nom,
+          seatsRequested,
+          source: 'web_signup',
+        });
+      } catch (e) {
+        console.warn('[MDWN] signup_intent write failed:', e);
+      }
       setUser(u);
       return u;
     },
@@ -69,8 +82,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await signInWithGoogle();
     },
     signOut: async () => {
+      await markCommercialOffline(user);
       await signOut();
       setUser(null);
+    },
+    refreshAuth: async () => {
+      const u = await refreshAuthClaims();
+      setUser(u);
+      return u;
     },
   };
 

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Euro, Pencil, Plus, Trash2 } from 'lucide-react';
 import { fetchAides, persistAide, deleteAide, type AideIndicative } from '../../lib/aides';
+import { genId } from '../../lib/storage';
 import { Badge, Button, Card, EmptyState, fieldClass } from '../../components/ui';
 
 export default function AidesManager() {
@@ -16,7 +17,7 @@ export default function AidesManager() {
     if (!form.libelle.trim()) return;
     const a: AideIndicative = editing
       ? { ...editing, ...form }
-      : { id: 'aide_' + Math.random().toString(36).slice(2, 10), ...form, createdAt: Date.now() };
+      : { id: genId(), ...form, createdAt: Date.now() };
     persistAide(a);
     reload();
     startNew();

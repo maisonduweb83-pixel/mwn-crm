@@ -46,7 +46,7 @@ export default function ConsentBanner() {
           <button
             type="button"
             onClick={acceptAll}
-            className="rounded-xl bg-gradient-to-r from-[#F59E0B] to-[#D4AF37] px-4 py-2 text-xs font-bold text-[#0A0B0F] transition hover:brightness-110 sm:text-sm"
+            className="rounded-xl bg-gradient-to-r from-[#38BDF8] to-[#00E5FF] px-4 py-2 text-xs font-bold text-[#0A0B0F] transition hover:brightness-110 sm:text-sm"
           >
             Tout accepter
           </button>

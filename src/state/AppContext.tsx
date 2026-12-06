@@ -1,9 +1,18 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Prospect, Simulation } from '../types';
-import { isSupabaseConfigured } from '../lib/supabase';
-import { fetchProspects, fetchSimulations, persistProspect, persistSimulation } from '../lib/db';
+import { isPocketBaseConfigured, pb } from '../lib/pb';
+import {
+  deleteProspect as deleteProspectRemote,
+  deleteSimulation as deleteSimulationRemote,
+  persistProspect,
+  persistSimulation,
+  subscribeProspects,
+  subscribeSimulations,
+} from '../lib/db';
 import { syncToCloud } from '../lib/sync';
+import { startCommercialTracking } from '../lib/tracking';
 import { loadJSON, saveJSON, LS, genId } from '../lib/storage';
+import { logAction } from '../lib/audit';
 import { useAuth } from './AuthContext';
 
 export type View =
@@ -18,7 +27,9 @@ export type View =
   | { name: 'cgu' }
   | { name: 'cgv' }
   | { name: 'landing' }
-  | { name: 'prospection' };
+  | { name: 'prospection' }
+  | { name: 'en-cours' }
+  | { name: 'ventes' };
 
 export interface SessionUser {
   nom: string;
@@ -28,11 +39,12 @@ export interface SessionUser {
 interface AppContextValue {
   view: View;
   go: (v: View) => void;
+  goBack: () => void;
   user: SessionUser;
   simulations: Simulation[];
   prospects: Prospect[];
   getSimulation: (id: string) => Simulation | undefined;
-  createSimulation: () => Simulation;
+  createSimulation: (prefill?: Partial<Simulation>) => Simulation;
   saveSimulation: (s: Simulation) => void;
   updateSimulation: (id: string, patch: Partial<Simulation>) => void;
   deleteSimulation: (id: string) => void;
@@ -61,7 +73,7 @@ function canSeeRecord(
   if (record.assignedTo) return record.assignedTo === uid;
   if (record.createdBy) return record.createdBy === uid;
   if (record.ownerId) return record.ownerId === uid;
-  return true; // legacy non taggé - sera taggé au chargement
+  return true;
 }
 
 function stampOwnership<T extends { ownerId?: string; societeId?: string; companyId?: string; assignedTo?: string | null; createdBy?: string }>(
@@ -98,8 +110,26 @@ function tagLegacyOwnership<T extends { ownerId?: string; societeId?: string; co
 export function AppProvider({ children }: { children: ReactNode }) {
   const { user: authUser } = useAuth();
   const [view, setView] = useState<View>({ name: 'home' });
+  const [history, setHistory] = useState<View[]>([]);
+  const go = (v: View) => {
+    setHistory((h) => [...h.slice(-19), view]);
+    setView(v);
+  };
+  const goBack = () => {
+    setHistory((h) => {
+      if (h.length === 0) { setView({ name: 'home' }); return h; }
+      const prev = h[h.length - 1];
+      setView(prev);
+      return h.slice(0, -1);
+    });
+  };
   const [allSimulations, setAllSimulations] = useState<Simulation[]>(() => loadJSON<Simulation[]>(LS.sims, []));
   const [allProspects, setAllProspects] = useState<Prospect[]>(() => loadJSON<Prospect[]>(LS.prospects, []));
+  const simsRef = useRef<Simulation[]>(allSimulations);
+  const prospectsRef = useRef<Prospect[]>(allProspects);
+  simsRef.current = allSimulations;
+  prospectsRef.current = allProspects;
+
   const [user, setUser] = useState<SessionUser>(() => ({ nom: 'Dupont', prenom: 'Antoine' }));
 
   useEffect(() => {
@@ -108,34 +138,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [authUser]);
 
-  // Tag legacy local records with current owner once auth is known
+  const audit = (action: string, entity: string, entityId?: string, metadata?: Record<string, unknown>) => {
+    logAction({
+      userId: authUser?.id ?? 'local',
+      userEmail: (authUser as any)?.email ?? 'local',
+      userRole: authUser?.role,
+      companyId: authUser?.companyId ?? authUser?.societeId,
+      action,
+      entity,
+      entityId,
+      metadata,
+      result: 'success',
+    });
+  };
+
   useEffect(() => {
-    if (!authUser || isSupabaseConfigured) return;
-    setAllSimulations((prev) => {
-      const { items, changed } = tagLegacyOwnership(prev, authUser);
-      return changed ? items : prev;
-    });
-    setAllProspects((prev) => {
-      const { items, changed } = tagLegacyOwnership(prev, authUser);
-      return changed ? items : prev;
-    });
+    if (!authUser || (isPocketBaseConfigured && pb.authStore.isValid)) return;
+    const { items: nextSims, changed: simsChanged } = tagLegacyOwnership(simsRef.current, authUser);
+    if (simsChanged) {
+      simsRef.current = nextSims;
+      saveJSON(LS.sims, nextSims);
+      setAllSimulations(nextSims);
+    }
+    const { items: nextPros, changed: prosChanged } = tagLegacyOwnership(prospectsRef.current, authUser);
+    if (prosChanged) {
+      prospectsRef.current = nextPros;
+      saveJSON(LS.prospects, nextPros);
+      setAllProspects(nextPros);
+    }
   }, [authUser?.id, authUser?.companyId, authUser?.societeId]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured) return;
-    let cancelled = false;
-    void (async () => {
-      const sims = await fetchSimulations();
-      const pros = await fetchProspects();
-      if (!cancelled) {
-        setAllSimulations(sims);
-        setAllProspects(pros);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [authUser?.id]);
+    if (!isPocketBaseConfigured || !authUser) return;
+    const cid = authUser.companyId ?? authUser.societeId;
+    const u1 = subscribeProspects((pros) => { prospectsRef.current = pros; setAllProspects(pros); }, cid);
+    const u2 = subscribeSimulations((sims) => { simsRef.current = sims; setAllSimulations(sims); }, cid);
+    return () => { u1(); u2(); };
+  }, [authUser?.id, authUser?.companyId, authUser?.societeId]);
+
+  useEffect(() => {
+    if (!authUser || !isPocketBaseConfigured) return;
+    return startCommercialTracking(authUser);
+  }, [authUser?.id, authUser?.companyId, authUser?.societeId]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -144,25 +188,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
   }, []);
-
-  useEffect(() => {
-    if (isSupabaseConfigured) {
-      // Persist only records visible/writable by current user to avoid overwriting others
-      const visible = allSimulations.filter((s) => canSeeRecord(s, authUser));
-      visible.forEach((s) => void persistSimulation(stampOwnership(s, authUser)));
-      return;
-    }
-    saveJSON(LS.sims, allSimulations);
-  }, [allSimulations, authUser?.id, authUser?.role, authUser?.companyId, authUser?.societeId]);
-
-  useEffect(() => {
-    if (isSupabaseConfigured) {
-      const visible = allProspects.filter((p) => canSeeRecord(p, authUser));
-      visible.forEach((p) => void persistProspect(stampOwnership(p, authUser)));
-      return;
-    }
-    saveJSON(LS.prospects, allProspects);
-  }, [allProspects, authUser?.id, authUser?.role, authUser?.companyId, authUser?.societeId]);
 
   const simulations = useMemo(
     () => allSimulations.filter((s) => canSeeRecord(s, authUser)),
@@ -176,15 +201,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppContextValue>(
     () => ({
       view,
-      go: setView,
+      go,
+      goBack,
       user,
       simulations,
       prospects,
       getSimulation: (id) => simulations.find((s) => s.id === id),
-      createSimulation: () => {
+      createSimulation: (prefill) => {
         const sim: Simulation = {
           id: genId(),
-          client: { nom: '', prenom: '', telephone: '', adresse: '', codePostal: '', ville: '' },
+          client: { nom: '', prenom: '', telephone: '', adresse: '', codePostal: '', ville: '', ...(prefill?.client ?? {}) },
           logement: {
             type: 'maison',
             surface: 120,
@@ -193,85 +219,121 @@ export function AppProvider({ children }: { children: ReactNode }) {
             proprietaire: true,
             chauffageActuel: '',
             eauChaudeActuel: '',
+            ...(prefill?.logement ?? {}),
           },
-          solutions: [],
-          statut: 'en-cours',
-          etape: 1,
+          solutions: prefill?.solutions ?? [],
+          statut: prefill?.statut ?? 'en-cours',
+          etape: prefill?.etape ?? 1,
           createdAt: Date.now(),
           updatedAt: Date.now(),
-          options: [],
+          options: prefill?.options ?? [],
+          prospectId: prefill?.prospectId,
+          lat: prefill?.lat,
+          lng: prefill?.lng,
+          locationStatus: prefill?.locationStatus,
           ownerId: authUser?.id,
           societeId: authUser?.companyId ?? authUser?.societeId,
           companyId: authUser?.companyId ?? authUser?.societeId,
           assignedTo: authUser?.id,
           createdBy: authUser?.id,
         };
-        setAllSimulations((prev) => [sim, ...prev]);
+        const next = [sim, ...simsRef.current];
+        simsRef.current = next;
+        saveJSON(LS.sims, next);
+        setAllSimulations(next);
+        void persistSimulation(sim);
+        audit('simulation.created', 'simulation', sim.id, { statut: sim.statut });
         return sim;
       },
-      saveSimulation: (s) =>
-        setAllSimulations((prev) => {
-          const stamped = stampOwnership(s, authUser);
-          const i = prev.findIndex((x) => x.id === stamped.id);
-          if (i >= 0) {
-            const next = [...prev];
-            next[i] = stamped;
-            return next;
-          }
-          return [stamped, ...prev];
-        }),
-      updateSimulation: (id, patch) =>
-        setAllSimulations((prev) =>
-          prev.map((s) => {
-            if (s.id !== id) return s;
-            if (!canSeeRecord(s, authUser)) return s;
-            return {
-              ...s,
-              ...patch,
-              id: s.id,
-              ownerId: s.ownerId ?? authUser?.id,
-              societeId: s.societeId ?? authUser?.companyId ?? authUser?.societeId,
-              companyId: s.companyId ?? authUser?.companyId ?? authUser?.societeId,
-              assignedTo: s.assignedTo ?? authUser?.id,
-              createdBy: s.createdBy ?? authUser?.id,
-              updatedAt: Date.now(),
-            };
-          }),
-        ),
-      deleteSimulation: (id) =>
-        setAllSimulations((prev) => prev.filter((s) => !(s.id === id && canSeeRecord(s, authUser)))),
-      saveProspect: (p) =>
-        setAllProspects((prev) => {
-          const stamped = stampOwnership(p, authUser);
-          const i = prev.findIndex((x) => x.id === stamped.id);
-          if (i >= 0) {
-            const next = [...prev];
-            next[i] = stamped;
-            return next;
-          }
-          return [stamped, ...prev];
-        }),
-      updateProspect: (id, patch) =>
-        setAllProspects((prev) =>
-          prev.map((p) => {
-            if (p.id !== id) return p;
-            if (!canSeeRecord(p, authUser)) return p;
-            return {
-              ...p,
-              ...patch,
-              id: p.id,
-              ownerId: p.ownerId ?? authUser?.id,
-              societeId: p.societeId ?? authUser?.companyId ?? authUser?.societeId,
-              companyId: p.companyId ?? authUser?.companyId ?? authUser?.societeId,
-              assignedTo: p.assignedTo ?? authUser?.id,
-              createdBy: p.createdBy ?? authUser?.id,
-            };
-          }),
-        ),
-      deleteProspect: (id) =>
-        setAllProspects((prev) => prev.filter((p) => !(p.id === id && canSeeRecord(p, authUser)))),
+      saveSimulation: (s) => {
+        const stamped = { ...stampOwnership(s, authUser), updatedAt: Date.now() };
+        const prev = simsRef.current;
+        const i = prev.findIndex((x) => x.id === stamped.id);
+        const next = i >= 0 ? prev.map((x, idx) => (idx === i ? stamped : x)) : [stamped, ...prev];
+        simsRef.current = next;
+        saveJSON(LS.sims, next);
+        setAllSimulations(next);
+        void persistSimulation(stamped);
+      },
+      updateSimulation: (id, patch) => {
+        let updated: Simulation | null = null;
+        const next = simsRef.current.map((s) => {
+          if (s.id !== id || !canSeeRecord(s, authUser)) return s;
+          updated = {
+            ...s,
+            ...patch,
+            id: s.id,
+            ownerId: s.ownerId ?? authUser?.id,
+            societeId: s.societeId ?? authUser?.companyId ?? authUser?.societeId,
+            companyId: s.companyId ?? authUser?.companyId ?? authUser?.societeId,
+            assignedTo: s.assignedTo ?? authUser?.id,
+            createdBy: s.createdBy ?? authUser?.id,
+            updatedAt: Date.now(),
+          };
+          return updated;
+        });
+        if (updated) {
+          simsRef.current = next;
+          saveJSON(LS.sims, next);
+          setAllSimulations(next);
+          void persistSimulation(updated);
+        }
+      },
+      deleteSimulation: (id) => {
+        const next = simsRef.current.filter((s) => !(s.id === id && canSeeRecord(s, authUser)));
+        simsRef.current = next;
+        saveJSON(LS.sims, next);
+        setAllSimulations(next);
+        void deleteSimulationRemote(id);
+        audit('simulation.deleted', 'simulation', id);
+      },
+      saveProspect: (p) => {
+        const stamped = { ...stampOwnership(p, authUser), updatedAt: Date.now() };
+        const prev = prospectsRef.current;
+        const i = prev.findIndex((x) => x.id === stamped.id);
+        const next = i >= 0 ? prev.map((x, idx) => (idx === i ? stamped : x)) : [stamped, ...prev];
+        prospectsRef.current = next;
+        saveJSON(LS.prospects, next);
+        setAllProspects(next);
+        void persistProspect(stamped);
+        audit('prospect.saved', 'prospect', stamped.id, { statut: stamped.statut });
+      },
+      updateProspect: (id, patch) => {
+        let updated: Prospect | null = null;
+        const next = prospectsRef.current.map((p) => {
+          if (p.id !== id || !canSeeRecord(p, authUser)) return p;
+          updated = {
+            ...p,
+            ...patch,
+            id: p.id,
+            ownerId: p.ownerId ?? authUser?.id,
+            societeId: p.societeId ?? authUser?.companyId ?? authUser?.societeId,
+            companyId: p.companyId ?? authUser?.companyId ?? authUser?.societeId,
+            assignedTo: p.assignedTo ?? authUser?.id,
+            createdBy: p.createdBy ?? authUser?.id,
+            updatedAt: Date.now(),
+          };
+          return updated;
+        });
+        if (updated) {
+          prospectsRef.current = next;
+          saveJSON(LS.prospects, next);
+          setAllProspects(next);
+          void persistProspect(updated);
+        }
+        if (patch.statut) audit('prospect.status_changed', 'prospect', id, { statut: patch.statut });
+        else audit('prospect.updated', 'prospect', id);
+      },
+      deleteProspect: (id) => {
+        const next = prospectsRef.current.filter((p) => !(p.id === id && canSeeRecord(p, authUser)));
+        prospectsRef.current = next;
+        saveJSON(LS.prospects, next);
+        setAllProspects(next);
+        void deleteProspectRemote(id);
+        audit('prospect.deleted', 'prospect', id);
+      },
     }),
-    [view, user, simulations, prospects, authUser?.id, authUser?.role, authUser?.companyId, authUser?.societeId],
+    [view, history, user, simulations, prospects, authUser?.id, authUser?.role, authUser?.companyId, authUser?.societeId],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -1,4 +1,6 @@
-import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useBranding } from '../state/BrandingContext';
+import { getLogoSizePreset } from '../lib/branding';
 import { X, type LucideIcon } from 'lucide-react';
 
 /* ------------------------------------------------------------------ */
@@ -26,7 +28,7 @@ type ButtonSize = 'sm' | 'md' | 'lg';
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    'bg-gradient-to-r from-[#F59E0B] to-[#D4AF37] text-[#0A0B0F] shadow-[0_10px_30px_-12px_rgba(245,158,11,0.6)] hover:brightness-110',
+    'bg-gradient-to-r from-[#38BDF8] to-[#00E5FF] text-[#0A0B0F] shadow-[0_10px_30px_-12px_rgba(56,189,248,0.6)] hover:brightness-110',
   secondary:
     'border border-white/15 bg-white/[0.04] text-white hover:border-white/30 hover:bg-white/[0.08]',
   ghost: 'text-slate-300 hover:bg-white/[0.06] hover:text-white',
@@ -34,7 +36,7 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   danger:
     'border border-red-400/30 bg-red-500/10 text-red-300 hover:border-red-400/50 hover:bg-red-500/20',
   goldOutline:
-    'border border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#F0D98A] hover:border-[#D4AF37]/70 hover:bg-[#D4AF37]/15',
+    'border border-[#00E5FF]/40 bg-[#00E5FF]/10 text-[#7DD3FC] hover:border-[#00E5FF]/70 hover:bg-[#00E5FF]/15',
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
@@ -100,34 +102,51 @@ export function PageHeader({
   title,
   subtitle,
   icon: Icon,
+  logoUrl,
+  companyName,
   actions,
   children,
 }: {
   eyebrow?: string;
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   icon?: LucideIcon;
+  logoUrl?: string;
+  companyName?: string;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
+  const { branding } = useBranding();
+  const logoPreset = getLogoSizePreset(branding);
+  const [logoError, setLogoError] = useState(false);
+  const showLogo = !!logoUrl && !logoError;
   return (
     <header className="relative overflow-hidden border-b border-white/[0.06] px-5 pb-7 pt-8 sm:px-8">
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className="absolute -top-28 left-1/4 h-64 w-[520px] rounded-full bg-[#2563EB]/15 blur-[100px]" />
-        <div className="absolute -right-10 top-0 h-48 w-48 rounded-full bg-[#D4AF37]/[0.07] blur-[80px]" />
+        <div className="absolute -right-10 top-0 h-48 w-48 rounded-full bg-[#00E5FF]/[0.07] blur-[80px]" />
       </div>
       <div className="relative mx-auto flex max-w-5xl flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           {eyebrow && <SectionLabel>{eyebrow}</SectionLabel>}
           <div className="mt-2 flex items-center gap-3">
-            {Icon && (
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#38BDF8]/20 bg-[#2563EB]/10 text-[#7DD3FC]">
+            {showLogo ? (
+              <span className="grid shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] p-1" style={{ width: logoPreset.slotPx, height: logoPreset.slotPx }}>
+                <img src={logoUrl} alt={companyName ? `Logo ${companyName}` : 'Logo entreprise'} className="object-contain" style={{ width: logoPreset.imgPx, height: logoPreset.imgPx, maxWidth: '100%', maxHeight: '100%' }} onError={() => setLogoError(true)} loading="lazy" />
+              </span>
+            ) : Icon ? (
+              <span className="grid shrink-0 place-items-center rounded-xl border border-[#38BDF8]/20 bg-[#2563EB]/10 text-[#7DD3FC]" style={{ width: logoPreset.slotPx, height: logoPreset.slotPx }}>
                 <Icon className="h-5 w-5" aria-hidden />
               </span>
-            )}
-            <h1 className="text-balance text-2xl font-black tracking-[-0.03em] text-white sm:text-3xl">{title}</h1>
+            ) : null}
+            <div className="min-w-0">
+              {companyName && <p className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{companyName}</p>}
+              <h1 className="text-balance text-2xl font-black tracking-[-0.03em] text-white sm:text-3xl">{title}</h1>
+            </div>
           </div>
-          {subtitle && <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">{subtitle}</p>}
+          {subtitle && (typeof subtitle === 'string'
+            ? <p className="mt-2 max-w-2xl text-sm sm:text-base leading-relaxed text-slate-300">{subtitle}</p>
+            : <div className="mt-2">{subtitle}</div>)}
           {children}
         </div>
         {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
@@ -145,10 +164,10 @@ type BadgeTone = 'neutral' | 'blue' | 'gold' | 'green' | 'red' | 'amber';
 const BADGE_TONES: Record<BadgeTone, string> = {
   neutral: 'border-white/10 bg-white/[0.05] text-slate-300',
   blue: 'border-[#38BDF8]/25 bg-[#2563EB]/15 text-[#7DD3FC]',
-  gold: 'border-[#D4AF37]/30 bg-[#D4AF37]/10 text-[#F0D98A]',
+  gold: 'border-[#00E5FF]/30 bg-[#00E5FF]/10 text-[#7DD3FC]',
   green: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300',
   red: 'border-red-400/25 bg-red-500/10 text-red-300',
-  amber: 'border-amber-400/25 bg-amber-500/10 text-amber-300',
+  amber: 'border-sky-400/25 bg-sky-500/10 text-sky-300',
 };
 
 export function Badge({
@@ -176,10 +195,10 @@ export function Badge({
 const STAT_TONES: Record<BadgeTone, string> = {
   neutral: 'border-white/10 bg-white/[0.04] text-slate-300',
   blue: 'border-[#38BDF8]/20 bg-[#2563EB]/10 text-[#7DD3FC]',
-  gold: 'border-[#D4AF37]/20 bg-[#D4AF37]/10 text-[#F0D98A]',
+  gold: 'border-[#00E5FF]/20 bg-[#00E5FF]/10 text-[#7DD3FC]',
   green: 'border-emerald-400/20 bg-emerald-500/10 text-emerald-300',
   red: 'border-red-400/20 bg-red-500/10 text-red-300',
-  amber: 'border-amber-400/20 bg-amber-500/10 text-amber-300',
+  amber: 'border-sky-400/20 bg-sky-500/10 text-sky-300',
 };
 
 export function StatCard({
@@ -318,7 +337,7 @@ export function ProgressBar({ value, className = '' }: { value: number; classNam
   return (
     <div className={`h-2 w-full overflow-hidden rounded-full bg-white/[0.07] ${className}`}>
       <div
-        className="h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#38BDF8] to-[#D4AF37] transition-all duration-500"
+        className="h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#38BDF8] to-[#00E5FF] transition-all duration-500"
         style={{ width: `${safe}%` }}
       />
     </div>

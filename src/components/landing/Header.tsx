@@ -35,9 +35,8 @@ export default function Header({ user, onSignup, onLogin, onApp, scrollToSection
   return (
     <header className={`fixed inset-x-0 top-0 z-50 transition-colors duration-300 ${scrolled ? 'border-b border-white/[0.08] bg-[#050811]/80 backdrop-blur-xl' : 'border-b border-transparent bg-transparent'}`}>
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5 sm:px-8">
-        <a href="#/landing" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); }} className="flex min-w-0 items-center gap-2.5" aria-label="Maison du Web Numérique — accueil">
+        <a href="#/landing" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); }} className="flex min-w-0 items-center" aria-label="Maison du Web Numérique — accueil">
           <LogoMark />
-          <span className="truncate text-sm font-bold tracking-tight text-white sm:text-[15px]">Maison du Web Numérique</span>
         </a>
         <nav className="hidden items-center gap-7 lg:flex" aria-label="Navigation principale">
           {NAV_ITEMS.map((item) => <button key={item.id} type="button" onClick={scrollToSection(item.id)} className="text-sm font-medium text-slate-300 transition-colors hover:text-white">{item.label}</button>)}

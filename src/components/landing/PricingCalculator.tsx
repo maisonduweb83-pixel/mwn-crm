@@ -32,10 +32,10 @@ export default function PricingCalculator({ seats, setSeats, onSignup }: { seats
   }, [seats, total, reduce]);
 
   const groups = [
-    { t: 'Équipes, encadrement & performance terrain', i: ['Gestion des commerciaux et responsables', 'Suivi des portes toquées et multi-secteurs', 'Statistiques générales et tableaux de bord'] },
-    { t: 'Cycle commercial & suivi client', i: ['Prospects, rendez-vous, devis et ventes', 'Simulations énergétiques illimitées', 'CRM complet avec historique client'] },
-    { t: 'Catalogue, rentabilité & aides', i: ['Gestion des tarifs et des équipements', 'Gestion des marges et des aides', 'Paramétrage métier adapté à votre offre'] },
-    { t: 'Mobilité, administration & support', i: ['Mode terrain hors ligne', 'Export PDF professionnel', 'Paramétrage de l’application et support e-mail'] },
+    { t: 'Équipes, encadrement & performance terrain', i: ['Gestion des commerciaux et responsables', 'Suivi terrain, secteurs et activités', 'Statistiques générales et tableaux de bord'] },
+    { t: 'Cycle commercial & suivi client', i: ['Prospects, rendez-vous, devis et ventes', 'Simulations commerciales en direct', 'CRM complet avec historique client'] },
+    { t: 'Catalogue, rentabilité & règles métier', i: ['Gestion des tarifs, produits et prestations', 'Gestion des marges et règles commerciales', 'Paramétrage adapté à votre activité'] },
+    { t: 'Mobilité, administration & support', i: ['Interface mobile et usage terrain', 'Export PDF professionnel', 'Gestion des accès, permissions et support'] },
   ];
 
   return (
@@ -77,6 +77,16 @@ export default function PricingCalculator({ seats, setSeats, onSignup }: { seats
                     <div className="rounded-2xl border border-[#00E5FF]/15 bg-[#00E5FF]/[0.06] p-4"><p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total mensuel</p><p className="mt-2 text-2xl font-black text-[#7DD3FC]"><span ref={totalRef} data-v={total}>{formatEur(total)}</span></p><p className="text-xs text-slate-400"><span ref={seatsRef} data-v={seats}>{seats}</span> × 69 €</p></div>
                     <div className="rounded-2xl border border-[#008CFF]/20 bg-[#008CFF]/[0.08] p-4"><p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Annuel indicatif</p><p className="mt-2 text-2xl font-black text-white">{formatEur(annual)}</p><p className="text-xs text-slate-400">12 mois</p></div>
                   </div>
+                  <div className="mt-4 overflow-hidden rounded-2xl border border-white/[0.07]">
+                    <table className="w-full text-sm">
+                      <thead><tr className="bg-white/[0.03] text-left text-xs text-slate-500"><th className="px-4 py-2">Sièges</th><th className="px-4 py-2">Prix mensuel HT</th></tr></thead>
+                      <tbody>
+                        {[1,2,5,10].map((n) => (
+                          <tr key={n} className="border-t border-white/[0.06]"><td className="px-4 py-2 text-slate-300">{n}</td><td className="px-4 py-2 font-semibold text-white">{formatEur(n * SEAT_PRICE)}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                   <motion.button type="button" onClick={onSignup} whileHover={reduce ? undefined : { scale: 1.01 }} whileTap={reduce ? undefined : { scale: 0.995 }} className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#008CFF] to-[#00E5FF] px-5 py-4 text-sm font-bold text-[#031018] shadow-[0_14px_40px_-12px_rgba(0,229,255,0.55)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF]/60">
                     Configurer mon équipe de {seats} personne{seats > 1 ? 's' : ''} — {formatEur(total)}/mois <ArrowRight className="h-4 w-4" aria-hidden />
                   </motion.button>
@@ -86,7 +96,7 @@ export default function PricingCalculator({ seats, setSeats, onSignup }: { seats
             </motion.div>
             <motion.div initial={reduce ? false : { opacity: 0, y: 24 }} whileInView={reduce ? undefined : { opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.55, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}>
               <SpotlightCard className="h-full rounded-[30px] border border-white/[0.08] bg-[#0A1020]/80 p-6 backdrop-blur-xl sm:p-8">
-                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F0D98A]">Offre tout-en-un</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#7DD3FC]">Offre tout-en-un</p>
                 <h3 className="mt-2 text-xl font-black text-white sm:text-2xl">Tout ce qu’il faut pour vendre, piloter et encadrer.</h3>
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">Gain de temps, suivi précis sur le terrain, maîtrise des marges, des équipements et des aides, visibilité immédiate et évolutivité sans changer d’offre.</p>
                 <div className="mt-6 space-y-4">{groups.map((g) => (

@@ -39,6 +39,16 @@ export interface ClientInfo {
   adresse: string;
   codePostal: string;
   ville: string;
+  typeLogement?: LogementType;
+  proprietaire?: boolean;
+  surfaceLogement?: number;
+  occupants?: number;
+  consommationEnergetique?: number;
+  factureMensuelle?: number;
+  factureAnnuelle?: number;
+  modeChauffage?: string;
+  typeInstallationExistante?: string;
+  infosComplementaires?: string;
 }
 
 export interface LogementInfo {
@@ -116,6 +126,18 @@ export interface SimulationResult {
   hypotheses: string[];
 }
 
+export interface ConsentRecord {
+  acceptedCGU: boolean;
+  acceptedContact: boolean;
+  cguVersion: string;
+  consentVersion: string;
+  consentText: string;
+  consentedAt?: number;
+  ipAddress?: string;
+  userAgent?: string;
+  source: 'simulation' | 'prospect' | 'proposition';
+}
+
 export interface Simulation {
   id: string;
   client: ClientInfo;
@@ -131,43 +153,84 @@ export interface Simulation {
   /** Isolation multi-tenant / multi-commercial */
   ownerId?: string;
   societeId?: string;
-  /** Mapping schéma Supabase réel */
+  /** Mapping schéma cloud */
   companyId?: string;
   assignedTo?: string | null;
   createdBy?: string;
   prospectId?: string;
+  /** Brouillon / consentement / traçabilité */
+  draft?: boolean;
+  consent?: ConsentRecord;
+  lastSavedAt?: number;
+  /** Aides État */
+  souhaiteAidesEtat?: boolean;
+  revenuFiscalReference?: number;
+  /** Suivi commercial / vente */
+  statutVente?: StatutVenteProspect;
+  dateRappelVente?: string;
+  rappelVenteAt?: string; // ISO datetime
+  canalSuivi?: 'telephone' | 'visite';
+  noteVente?: string;
+  /** Coordonnées GPS & géocodage */
+  lat?: number | null;
+  lng?: number | null;
+  locationStatus?: 'ok' | 'pending' | 'unavailable';
+  /** Dossier média (URLs Storage ou data URL fallback) */
+  photos?: string[];
+  photoPaths?: string[];
+  videos?: string[];
+  videoPaths?: string[];
 }
 
 export type ProspectStatut =
   | 'nouveau'
+  | 'a-contacter'
+  | 'contacte'
+  | 'qualifie'
   | 'simulation-effectuee'
   | 'a-rappeler'
   | 'rendez-vous'
   | 'devis-envoye'
   | 'negociation'
+  | 'gagne'
   | 'signe'
   | 'perdu';
 
 export const PROSPECT_STATUTS: ProspectStatut[] = [
   'nouveau',
+  'a-contacter',
+  'contacte',
+  'qualifie',
   'simulation-effectuee',
   'a-rappeler',
   'rendez-vous',
   'devis-envoye',
   'negociation',
-  'signe',
+  'gagne',
   'perdu',
 ];
 
 export const PROSPECT_STATUT_LABELS: Record<ProspectStatut, string> = {
   nouveau: 'Nouveau',
+  'a-contacter': 'À contacter',
+  contacte: 'Contacté',
+  qualifie: 'Qualifié',
   'simulation-effectuee': 'Simulation effectuée',
-  'a-rappeler': 'À rappeler',
-  'rendez-vous': 'Rendez-vous technique',
+  'a-rappeler': 'À relancer',
+  'rendez-vous': 'Rendez-vous pris',
   'devis-envoye': 'Devis envoyé',
   negociation: 'En négociation',
-  signe: 'Signé',
+  gagne: 'Gagné',
+  signe: 'Signé', // compat historique
   perdu: 'Perdu',
+};
+
+export type StatutVenteProspect = 'acceptee' | 'refusee' | 'en-attente' | 'a-recontacter';
+export const STATUT_VENTE_LABELS: Record<StatutVenteProspect, string> = {
+  acceptee: 'Vente acceptée',
+  refusee: 'Vente refusée',
+  'en-attente': 'Vente en attente',
+  'a-recontacter': 'À recontacter',
 };
 
 export interface Prospect {
@@ -182,11 +245,170 @@ export interface Prospect {
   /** Isolation multi-tenant / multi-commercial */
   ownerId?: string;
   societeId?: string;
-  /** Mapping schéma Supabase réel */
+  /** Mapping schéma cloud */
   companyId?: string;
   assignedTo?: string | null;
   createdBy?: string;
   email?: string;
   notes?: string;
   companyName?: string;
+  adresse?: string;
+  codePostal?: string;
+  ville?: string;
+  lat?: number | null;
+  lng?: number | null;
+  locationStatus?: 'ok' | 'pending' | 'unavailable';
+  consent?: ConsentRecord;
+  updatedAt?: number;
+  statutVente?: StatutVenteProspect;
+  dateRappelVente?: string;
+  rappelVenteAt?: string; // ISO datetime
+  canalSuivi?: 'telephone' | 'visite';
+  noteVente?: string;
+}
+
+export type AppointmentStatus = 'programme' | 'confirme' | 'realise' | 'annule' | 'absent' | 'a-reprogrammer';
+export type AppointmentSuiviStatut = 'acceptee' | 'refusee' | 'en-attente' | 'a-recontacter';
+export type AppointmentCanal = 'telephone' | 'adresse';
+export interface Appointment {
+  id: string;
+  prospectId?: string;
+  simulationId?: string;
+  clientNom: string;
+  commercialId?: string;
+  commercialNom?: string;
+  date: string; // ISO
+  heure?: string;
+  adresse?: string;
+  telephone?: string;
+  type: string;
+  canal?: AppointmentCanal;
+  objet?: string;
+  commentaire?: string;
+  resultat?: string;
+  statut: AppointmentStatus;
+  suiviStatut?: AppointmentSuiviStatut;
+  rappelAt?: string; // ISO datetime
+  noteSuivi?: string;
+  valideDirection?: boolean;
+  qualifie?: boolean;
+  companyId?: string;
+  ownerId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ProposalStatus = 'brouillon' | 'envoyee' | 'en-attente' | 'signee' | 'refusee' | 'modification-demandee';
+export interface Proposal {
+  id: string;
+  simulationId?: string;
+  prospectId?: string;
+  reference: string;
+  status: ProposalStatus;
+  totalHT: number;
+  totalTVA: number;
+  totalTTC: number;
+  aidesIndicatives?: number;
+  aidesConfirmees?: number;
+  resteAChargeIndicatif?: number;
+  validUntil?: string;
+  sentAt?: number;
+  signedAt?: number;
+  documentUrl?: string;
+  companyId?: string;
+  ownerId?: string;
+  photos?: string[];
+  photoPaths?: string[];
+  videos?: string[];
+  videoPaths?: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SaleStatus = 'brouillon' | 'validee' | 'annulee';
+export interface Sale {
+  id: string;
+  proposalId?: string;
+  prospectId?: string;
+  simulationId?: string;
+  reference: string;
+  statut: SaleStatus;
+  montantHT: number;
+  montantTTC: number;
+  equipments: string[];
+  clientNom: string;
+  commercialId?: string;
+  companyId?: string;
+  ownerId?: string;
+  validatedAt?: number;
+  cancelledAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type InvoiceStatus = 'brouillon' | 'emise' | 'envoyee' | 'payee' | 'partiellement-payee' | 'en-retard' | 'annulee';
+export type InvoiceType = 'facture' | 'acompte' | 'solde' | 'avoir';
+export interface InvoiceLine {
+  designation: string;
+  quantite: number;
+  unite?: string;
+  prixUnitaireHT: number;
+  tauxTVA?: number; // ex: 20, 10, 5.5
+  totalHT?: number;
+  totalTVA?: number;
+  totalTTC?: number;
+}
+export interface Invoice {
+  id: string;
+  saleId?: string;
+  proposalId?: string;
+  prospectId?: string;
+  relatedInvoiceId?: string; // facture d'origine pour avoir/acompte/solde
+  commercialId?: string;
+  commercialNom?: string;
+  type: InvoiceType;
+  numero: string;
+  statut: InvoiceStatus;
+  clientNom?: string;
+  clientAdresse?: string;
+  clientCodePostal?: string;
+  clientVille?: string;
+  clientEmail?: string;
+  clientTelephone?: string;
+  reference?: string;
+  lignes?: InvoiceLine[];
+  acompteVerse?: number;
+  montantHT: number;
+  montantTVA: number;
+  montantTTC: number;
+  echeance?: string;
+  issuedAt?: number;
+  paidAt?: number;
+  companyId?: string;
+  ownerId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type PaymentMethod = 'virement' | 'carte' | 'cheque' | 'especes' | 'prelevement' | 'autre';
+export interface Payment {
+  id: string;
+  saleId?: string;
+  invoiceId?: string;
+  prospectId?: string;
+  simulationId?: string;
+  clientNom?: string;
+  commercialId?: string;
+  commercialNom?: string;
+  montant: number;
+  datePaiement: string; // ISO date YYYY-MM-DD
+  moyenPaiement: PaymentMethod;
+  reference?: string;
+  commentaire?: string;
+  remboursement?: boolean;
+  companyId?: string;
+  ownerId?: string;
+  createdBy?: string;
+  createdAt: number;
+  updatedAt: number;
 }

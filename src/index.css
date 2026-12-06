@@ -18,6 +18,8 @@ html,
 body,
 #root {
   height: 100%;
+  width: 100%;
+  max-width: 100%;
 }
 
 html {
@@ -35,6 +37,11 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  overflow-x: clip;
+}
+
+#root {
+  overflow-x: clip;
 }
 
 ::selection {
@@ -75,11 +82,22 @@ body {
 .mdwn-screen {
   position: relative;
   min-height: 100%;
-  background-color: var(--mdwn-bg);
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  background-color: transparent;
   background-image:
-    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(37, 99, 235, 0.16), transparent 70%),
-    radial-gradient(ellipse 45% 40% at 100% 15%, rgba(212, 175, 55, 0.06), transparent 70%);
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(37, 99, 235, 0.10), transparent 70%),
+    radial-gradient(ellipse 45% 40% at 100% 15%, rgba(212, 175, 55, 0.04), transparent 70%);
   background-repeat: no-repeat;
+}
+
+img, svg, video, canvas {
+  max-width: 100%;
+}
+
+img {
+  height: auto;
 }
 
 .mdwn-grid-bg {

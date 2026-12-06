@@ -41,13 +41,12 @@ export function ensureDemoEquipements(): void {
     { id: genId(), categorie: 'pv', fabricant: 'Longi', modele: 'Hi-MO 6 450 W', caracteristiques: { puissance: 450, rendement: 22.3, garantie: 25 }, prixAchat: 110, prixVente: 180, fournisseur: 'Longi', actif: true, aVendre: true, createdAt: Date.now() },
     { id: genId(), categorie: 'onduleur', fabricant: 'Huawei', modele: 'SUN2000-6KTL', caracteristiques: { puissance: 6, rendement: 98.4, garantie: 10 }, prixAchat: 900, prixVente: 1400, fournisseur: 'Huawei', actif: true, aVendre: true, createdAt: Date.now() },
     { id: genId(), categorie: 'batterie', fabricant: 'Huawei', modele: 'LUNA2000 10 kWh', caracteristiques: { capacite: 10, garantie: 10 }, prixAchat: 4500, prixVente: 6500, fournisseur: 'Huawei', actif: true, aVendre: true, createdAt: Date.now() },
-    { id: genId(), categorie: 'accessoire', fabricant: 'GÃ©nÃ©rique', modele: 'Gestionnaire Ã©nergie', caracteristiques: { garantie: 2 }, prixAchat: 180, prixVente: 350, fournisseur: 'Divers', actif: true, aVendre: true, createdAt: Date.now() },
+    { id: genId(), categorie: 'accessoire', fabricant: 'Générique', modele: 'Gestionnaire énergie', caracteristiques: { garantie: 2 }, prixAchat: 180, prixVente: 350, fournisseur: 'Divers', actif: true, aVendre: true, createdAt: Date.now() },
   ];
   saveData(demo);
 }
 
 export function fetchEquipements(): Equipement[] {
-  ensureDemoEquipements();
   return loadData().map((e) => ({ ...e, actif: e.actif ?? true, aVendre: e.aVendre ?? true }));
 }
 
@@ -60,10 +59,39 @@ export function persistEquipement(e: Equipement): void {
   const i = list.findIndex((x) => x.id === e.id);
   if (i >= 0) list[i] = e; else list.unshift(e);
   saveData(list);
+  if (!loadData().some((item) => item.id === e.id)) {
+    throw new Error("L'équipement n'a pas pu être enregistré.");
+  }
 }
 
 export function deleteEquipement(id: string): void {
   saveData(loadData().filter((e) => e.id !== id));
+  if (loadData().some((item) => item.id === id)) {
+    throw new Error("L'équipement n'a pas pu être supprimé.");
+  }
+}
+
+export function formatCaracteristiques(caracteristiques: Record<string, string | number>): string {
+  return Object.entries(caracteristiques).map(([key, value]) => `${key}: ${value}`).join('\n');
+}
+
+export function parseCaracteristiques(value: string): Record<string, string | number> {
+  const result: Record<string, string | number> = {};
+  const lines = value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (const [index, line] of lines.entries()) {
+    const separator = line.indexOf(':');
+    const key = separator < 0 ? '' : line.slice(0, separator).trim();
+    const rawValue = separator < 0 ? '' : line.slice(separator + 1).trim();
+    if (!key || !rawValue) {
+      throw new Error(`Ligne ${index + 1} : indiquez une caractéristique sous la forme « Nom : valeur ».`);
+    }
+    if (Object.prototype.hasOwnProperty.call(result, key)) {
+      throw new Error(`La caractéristique « ${key} » est indiquée plusieurs fois.`);
+    }
+    const numericValue = Number(rawValue.replace(',', '.'));
+    result[key] = rawValue !== '' && Number.isFinite(numericValue) ? numericValue : rawValue;
+  }
+  return result;
 }
 
 export function searchEquipements(query: string): Equipement[] {

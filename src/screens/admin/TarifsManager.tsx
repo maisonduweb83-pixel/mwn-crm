@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import { loadTarifsConfig, saveTarifsConfig, upsertTarifSolution, removeTarifSolution, type TarifSolution, type TarifsConfig } from '../../lib/tarifs';
+import { genId } from '../../lib/storage';
 import { Badge, Button, Card, EmptyState, fieldClass } from '../../components/ui';
 
 const CATEGORIES: TarifSolution['categorie'][] = ['pv', 'pac-air-eau', 'pac-air-air', 'ballon', 'geothermie', 'solarothermie', 'autre'];
@@ -16,14 +17,14 @@ export default function TarifsManager() {
 
   const startNew = () => {
     setEditing(null);
-    setForm({ id: 'tarif_' + Math.random().toString(36).slice(2, 10), label: '', categorie: 'autre', prixVenteHT: null, prixAchatHT: null, tva: 20, actif: true, notes: '' });
+    setForm({ id: genId(), label: '', categorie: 'autre', prixVenteHT: null, prixAchatHT: null, tva: 20, actif: true, notes: '' });
   };
 
   const startEdit = (s: TarifSolution) => { setEditing(s); setForm({ ...s }); };
 
   const save = () => {
     if (!form.label.trim()) return;
-    upsertTarifSolution({ ...form, id: form.id || 'tarif_' + Math.random().toString(36).slice(2, 10) });
+    upsertTarifSolution({ ...form, id: form.id || genId() });
     reload();
     startNew();
   };

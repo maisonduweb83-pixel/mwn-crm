@@ -6,3 +6,9 @@ dist
 !.env.production.example
 *.log
 .DS_Store
+
+.vercel
+
+.firebase/
+functions/lib/
+functions/node_modules/

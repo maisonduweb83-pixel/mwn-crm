@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, Download, Send, Sparkles } from 'lucide-react';
+import { CalendarClock, Camera, Check, ChevronLeft, ChevronRight, Download, Play, Sparkles, X } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { useAuth } from '../state/AuthContext';
 import AdresseAutocomplete from '../components/AdresseAutocomplete';
 import { useBranding } from '../state/BrandingContext';
+import { BrandSlot } from '../components/BrandSlot';
+import { getLogoSizePreset } from '../lib/branding';
 import {
   SOLUTIONS,
   SOLUTION_LABEL,
@@ -19,14 +21,22 @@ import {
   type SolutionId,
   type SolarAnswers,
 } from '../types';
+import { persistConsentRecord } from '../lib/consent';
 import { genId } from '../lib/storage';
 import { simulerBallon, simulerPAC, simulerPhotovoltaique, simulerGeothermie, simulerSolarothermie, calculerRentabilite, valeurNetteSurAnnees } from '../lib/simulation';
 import { calculerPrixTTC, getTarifPAC } from '../lib/tarifs';
 import { genererPropositionPDF } from '../lib/pdf';
+import { CalendarActions } from '../components/CalendarActions';
 import { combinerSolutions } from '../lib/projetMixte';
+import { createDraftProposal, createProposalRef, saveProposal } from '../lib/proposals';
+import { uploadPassagePhoto } from '../lib/prospection';
+import { geocodeAddress } from '../lib/geocode';
+import { calculerAidesPossibles } from '../lib/aides';
+import { createAppointment, saveAppointment, fetchAppointments } from '../lib/appointments';
 import { extraireFacture } from '../lib/ocr';
 import { calculerPacAirAir, type PieceAirAir } from '../lib/pacAirAir';
 import { Badge, Button, Card, ProgressBar, fieldClass, choiceCls } from '../components/ui';
+import { toUserFacingMessage } from '../lib/userErrors';
 
 const TOTAL_STEPS = 6;
 const STEP_TITLES = [
@@ -37,6 +47,8 @@ const STEP_TITLES = [
   'Prix & proposition',
   'Finaliser',
 ];
+const CGU_VERSION = '2026-11-30';
+const CONSENT_VERSION = '2026-11-30';
 
 interface StepProps {
   sim: Simulation;
@@ -68,8 +80,8 @@ function computeResults(sim: Simulation, solar: SolarAnswers, pac: PacAnswers): 
       );
     } else if (sol === 'pac-air-eau' || sol === 'pac-air-air') {
       if (sol === 'pac-air-air') {
-        const pieces: PieceAirAir[] = Array.from({ length: Math.max(1, pac.nbPieces || 1) }, (_, i) => ({
-          nom: `Pièce ${i + 1}`,
+        const pieces: PieceAirAir[] = Array.from({ length: Math.max(1, pac.nbPieces || 1) }, (_, k) => ({
+          nom: `Pièce ${k + 1}`,
           surface: Math.max(1, Math.round((pac.surfacePieces || 0) / Math.max(1, pac.nbPieces || 1))),
           exposition: 'sud',
           fenetres: 1,
@@ -111,13 +123,45 @@ function computeResults(sim: Simulation, solar: SolarAnswers, pac: PacAnswers): 
       results.push({ solution: sol, coutInstallationEuros: null, hypotheses: ['Pré-étude de faisabilité terrain nécessaire avant de chiffrer.'] });
     }
   }
-  return results;
+
+  const annee = parseInt(String(sim.logement.anneeConstruction || '2000'), 10);
+  const aidesCtx = calculerAidesPossibles({
+    souhaiteAidesEtat: sim.souhaiteAidesEtat,
+    revenuFiscalReference: sim.revenuFiscalReference,
+    proprietaire: sim.logement.proprietaire,
+    residencePrincipale: true,
+    ancienneteLogement: Number.isFinite(annee) ? Math.max(0, new Date().getFullYear() - annee) : 20,
+  });
+  const aidesTotal = aidesCtx.total;
+  return results.map((r) => ({ ...r, aidesEstimeesEuros: aidesTotal }));
+}
+
+function resolveSimulationVideo(url: string): { kind: 'embed' | 'file'; src: string; thumb?: string } {
+  const raw = (url || '').trim();
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = u.pathname.split('/').filter(Boolean)[0];
+      if (id) return { kind: 'embed', src: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0`, thumb: `https://img.youtube.com/vi/${id}/hqdefault.jpg` };
+    }
+    if (host.endsWith('youtube.com')) {
+      const id = u.searchParams.get('v') || (u.pathname.startsWith('/embed/') ? u.pathname.split('/')[2] : '') || (u.pathname.startsWith('/shorts/') ? u.pathname.split('/')[2] : '');
+      if (id) return { kind: 'embed', src: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0`, thumb: `https://img.youtube.com/vi/${id}/hqdefault.jpg` };
+    }
+    if (host === 'vimeo.com' || host === 'player.vimeo.com') {
+      const id = u.pathname.split('/').filter(Boolean).pop();
+      if (id && /^\d+$/.test(id)) return { kind: 'embed', src: `https://player.vimeo.com/video/${id}?autoplay=1`, thumb: undefined };
+    }
+  } catch { /* not a URL */ }
+  return { kind: 'file', src: raw };
 }
 
 export default function Wizard({ simId }: { simId: string }) {
   const { getSimulation, saveSimulation, updateSimulation, prospects, saveProspect, updateProspect, go } = useApp();
   const { user: authUser } = useAuth();
   const { branding } = useBranding();
+  const logoPreset = getLogoSizePreset(branding);
   const sim = getSimulation(simId);
   const [step, setStep] = useState(sim?.etape ?? 1);
   const [solar, setSolar] = useState<SolarAnswers>({
@@ -140,6 +184,13 @@ export default function Wizard({ simId }: { simId: string }) {
     nbUnites: 1,
   });
   const [computed, setComputed] = useState<SimulationResult[] | null>(sim?.resultats ?? null);
+  const [playingVideoUrl, setPlayingVideoUrl] = useState<string | null>(null);
+  const partnerImages = [
+    [branding.imageZone1, branding.imageUrl1],
+    [branding.imageZone2, branding.imageUrl2],
+    [branding.imageZone3, branding.imageUrl3],
+  ].filter(([z, u]) => z === 'partners' && typeof u === 'string' && u.trim()).map(([, u]) => String(u).trim());
+  const [selectedPartner, setSelectedPartner] = useState<string>('');
 
   if (!sim) {
     return (
@@ -153,7 +204,11 @@ export default function Wizard({ simId }: { simId: string }) {
   }
 
   const goTo = (n: number) => {
-    saveSimulation({ ...sim, etape: n, updatedAt: Date.now() });
+    if (step === 1 && n >= 2 && (sim.client.nom.trim() || sim.client.prenom.trim())) {
+      syncProspect(sim, 'nouveau');
+      void persistConsentRecord(sim);
+    }
+    saveSimulation({ ...sim, etape: n, updatedAt: Date.now(), lastSavedAt: Date.now(), draft: n < TOTAL_STEPS });
     setStep(n);
   };
   const next = () => goTo(Math.min(step + 1, TOTAL_STEPS));
@@ -162,7 +217,9 @@ export default function Wizard({ simId }: { simId: string }) {
 
   const run = () => {
     const results = computeResults(sim, solar, pac);
-    update({ resultats: results });
+    const nextStatut = sim.statut === 'en-cours' ? 'enregistrée' : sim.statut;
+    update({ resultats: results, statut: nextStatut });
+    syncProspect({ ...sim, resultats: results, statut: nextStatut }, 'simulation-effectuee');
     setComputed(results);
   };
 
@@ -171,25 +228,59 @@ export default function Wizard({ simId }: { simId: string }) {
     const prenom = source.client.prenom.trim();
     const telephone = source.client.telephone.trim();
     const commune = source.client.ville.trim();
+    const adresse = source.client.adresse?.trim() || '';
+    const codePostal = source.client.codePostal?.trim() || '';
+    const ville = source.client.ville?.trim() || '';
     const normalizePhone = (v: string) => v.replace(/\D/g, '');
-    const bySim = prospects.find((p) => p.simulationId === source.id);
+    const bySim = prospects.find((p) => (source.prospectId && p.id === source.prospectId) || p.simulationId === source.id);
     const byPhone = !bySim && telephone
       ? prospects.find((p) => normalizePhone(p.telephone) && normalizePhone(p.telephone) === normalizePhone(telephone))
       : undefined;
     const existing = bySim ?? byPhone;
     const ownerId = source.ownerId ?? authUser?.id;
-    const societeId = source.societeId ?? authUser?.societeId;
+    const societeId = source.companyId ?? source.societeId ?? authUser?.companyId ?? authUser?.societeId;
+    const fullAddress = [adresse, codePostal, ville].filter(Boolean).join(', ');
+
+    const applyGeocode = (prospectId: string) => {
+      if (!fullAddress) {
+        updateProspect(prospectId, { locationStatus: 'unavailable', updatedAt: Date.now() });
+        return;
+      }
+      void geocodeAddress(fullAddress).then((geo) => {
+        if (geo) {
+          updateProspect(prospectId, { lat: geo.lat, lng: geo.lng, locationStatus: 'ok', updatedAt: Date.now() });
+          updateSimulation(source.id, { lat: geo.lat, lng: geo.lng, locationStatus: 'ok', prospectId });
+        } else {
+          updateProspect(prospectId, { locationStatus: 'unavailable', updatedAt: Date.now() });
+          updateSimulation(source.id, { locationStatus: 'unavailable', prospectId });
+        }
+      });
+    };
+
     if (existing) {
       updateProspect(existing.id, {
         nom: nom || existing.nom,
         prenom: prenom || existing.prenom,
         telephone: telephone || existing.telephone,
         commune: commune || existing.commune,
+        adresse: adresse || existing.adresse,
+        codePostal: codePostal || existing.codePostal,
+        ville: ville || existing.ville,
+        email: source.client.email || existing.email,
         statut,
         simulationId: source.id,
         ownerId: existing.ownerId ?? ownerId,
         societeId: existing.societeId ?? societeId,
+        companyId: existing.companyId ?? societeId,
+        consent: source.consent ?? existing.consent,
+        updatedAt: Date.now(),
       });
+      if (source.prospectId !== existing.id) {
+        updateSimulation(source.id, { prospectId: existing.id });
+      }
+      if (fullAddress && (existing.lat == null || existing.lng == null || existing.adresse !== adresse || existing.codePostal !== codePostal || existing.ville !== ville)) {
+        applyGeocode(existing.id);
+      }
       return;
     }
     const prospect: Prospect = {
@@ -198,20 +289,35 @@ export default function Wizard({ simId }: { simId: string }) {
       prenom,
       telephone,
       commune,
+      adresse: adresse || undefined,
+      codePostal: codePostal || undefined,
+      ville: ville || undefined,
+      lat: null,
+      lng: null,
+      locationStatus: fullAddress ? 'pending' : 'unavailable',
+      email: source.client.email || undefined,
       statut,
       createdAt: Date.now(),
+      updatedAt: Date.now(),
       simulationId: source.id,
       ownerId,
       societeId,
+      companyId: source.companyId ?? societeId,
+      assignedTo: source.assignedTo ?? ownerId,
+      createdBy: source.createdBy ?? ownerId,
+      consent: source.consent,
     };
     saveProspect(prospect);
+    updateSimulation(source.id, { prospectId: prospect.id });
+    applyGeocode(prospect.id);
   };
 
   const stepProps: StepProps = { sim, update, onNext: next, onBack: back, onRun: run, solar, pac, setSolar, setPac, computed, syncProspect };
 
+  const consentOk = Boolean(sim.consent?.acceptedCGU && sim.consent?.acceptedContact);
   const canContinue =
     sim.etape === 1
-      ? Boolean(sim.client.nom.trim() && sim.client.prenom.trim() && sim.client.telephone.trim() && sim.client.codePostal.trim() && sim.client.ville.trim())
+      ? Boolean(sim.client.nom.trim() && sim.client.prenom.trim() && sim.client.telephone.trim() && sim.client.codePostal.trim() && sim.client.ville.trim()) && consentOk
       : sim.etape === 2
         ? sim.logement.surface > 0
         : sim.etape === 3
@@ -223,9 +329,15 @@ export default function Wizard({ simId }: { simId: string }) {
       <div className="mx-auto max-w-xl px-5 pt-6">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <span className="grid h-8 w-8 place-items-center rounded-lg border border-[#38BDF8]/20 bg-[#2563EB]/10 text-[#7DD3FC]">
-              <Sparkles className="h-4 w-4" aria-hidden />
-            </span>
+            {branding.logoUrl && branding.logoPosition !== 'none' ? (
+              <span className="grid shrink-0 place-items-center overflow-hidden rounded-lg border border-white/10 bg-white/[0.04] p-0.5" style={{ width: logoPreset.slotPx, height: logoPreset.slotPx }}>
+                <img src={branding.logoUrl} alt={branding.nomCommercial ? `Logo ${branding.nomCommercial}` : ''} className="object-contain" style={{ width: logoPreset.imgPx, height: logoPreset.imgPx, maxWidth: '100%', maxHeight: '100%' }} onError={(e)=>{ (e.currentTarget as HTMLImageElement).style.display='none'; }} />
+              </span>
+            ) : (
+              <span className="grid h-8 w-8 place-items-center rounded-lg border border-[#38BDF8]/20 bg-[#2563EB]/10 text-[#7DD3FC]">
+                <Sparkles className="h-4 w-4" aria-hidden />
+              </span>
+            )}
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">{branding.nomCommercial}</p>
           </div>
           <Badge tone="blue">ÉTAPE {step} / {TOTAL_STEPS}</Badge>
@@ -239,50 +351,202 @@ export default function Wizard({ simId }: { simId: string }) {
         <p className="mt-1 text-sm text-slate-400">Dossier client · {sim.client.prenom || 'Nouveau'} {sim.client.nom || 'prospect'}</p>
       </div>
 
-      <div className="mx-auto max-w-xl px-5 pt-5">
-        <Card className="p-5 sm:p-6">
-          {step === 1 && <StepClient {...stepProps} />}
-          {step === 2 && <StepLogement {...stepProps} />}
-          {step === 3 && <StepSolutions {...stepProps} />}
-          {step === 4 && <StepSimulation {...stepProps} />}
-          {step === 5 && <StepPrix {...stepProps} />}
-          {step === 6 && <StepRecap sim={sim} update={update} />}
-        </Card>
+      <div className="mx-auto max-w-7xl px-5 pt-5">
+        {(() => {
+          const partnersSide = (branding.simulationPartnersSide ?? branding.simulationMediaSide ?? 'right') as 'left'|'right';
+          const videoSide = (branding.simulationVideoSide ?? branding.simulationMediaSide ?? 'right') as 'left'|'right';
+          const partnersSize = (branding.simulationPartnersSize ?? 'medium') as 'small'|'medium'|'large';
+          const videoSize = (branding.simulationVideoSize ?? 'medium') as 'small'|'medium'|'large';
+          const sizePx = (sz: 'small'|'medium'|'large') => sz === 'small' ? 260 : sz === 'large' ? 400 : 320;
+          const partnersW = sizePx(partnersSize);
+          const videoW = sizePx(videoSize);
+          const partnersBlock = (() => {
+            const current = selectedPartner && partnerImages.includes(selectedPartner) ? selectedPartner : (partnerImages[0] ?? '');
+            const imgH = partnersSize === 'small' ? 'h-16' : partnersSize === 'large' ? 'h-32' : 'h-24';
+            const minH = partnersSize === 'small' ? 'min-h-[84px]' : partnersSize === 'large' ? 'min-h-[160px]' : 'min-h-[120px]';
+            return (
+              <div className={`mb-4 rounded-2xl border border-white/10 bg-white/[0.03] ${partnersSize === 'small' ? 'p-3' : 'p-4'}`}>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Nos partenaires</p>
+                <p className="mt-1 text-xs text-slate-500">Un gage de confiance pour vos clients.</p>
+                <div className={`mt-3 flex ${minH} items-center justify-center rounded-xl border border-white/[0.06] bg-white/[0.02] p-3`}>
+                  <BrandSlot src={current} alt="Nos partenaires" className={`${imgH} w-full`} imgClassName={partnersSize === 'small' ? 'max-h-16' : partnersSize === 'large' ? 'max-h-32' : 'max-h-24'} fallback="partner" />
+                </div>
+                {partnerImages.length > 1 && (
+                  <div className="mt-3">
+                    <p className="mb-2 text-[11px] font-semibold text-slate-400">Sélectionner le logo partenaire à afficher</p>
+                    <div className="flex flex-wrap gap-2">
+                      {partnerImages.map((url, i) => (
+                        <button
+                          key={url + i}
+                          type="button"
+                          onClick={() => setSelectedPartner(url)}
+                          className={`rounded-lg border p-1.5 transition ${current === url ? 'border-[#38BDF8] bg-[#2563EB]/15' : 'border-white/10 bg-white/[0.02] hover:border-white/20'}`}
+                          aria-label={`Sélectionner partenaire ${i + 1}`}
+                        >
+                          <img src={url} alt={`Partenaire ${i + 1}`} className="h-10 w-16 object-contain" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })();
+          const videoBlock = (() => {
+            const stepKey = String(step);
+            const vids = [
+              { url: branding.videoUrl1, page: branding.videoPage1 },
+              { url: branding.videoUrl2, page: branding.videoPage2 },
+              { url: branding.videoUrl3, page: branding.videoPage3 },
+            ].filter((v) => Boolean(v.url && v.url.trim()) && String(v.page) === stepKey);
+            if (vids.length === 0) return null;
+            return (
+              <div className={`mb-4 rounded-2xl border border-[#38BDF8]/20 bg-[#2563EB]/[0.06] ${videoSize === 'small' ? 'p-3' : 'p-4'}`}>
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-sky-200">Vidéo commerciale</p>
+                <div className={`grid gap-3 ${vids.length > 1 && videoSize === 'large' ? 'sm:grid-cols-2 xl:grid-cols-1' : ''}`}>
+                  {vids.map((v, i) => {
+                    const url = String(v.url);
+                    return (
+                      <button
+                        key={url + i}
+                        type="button"
+                        onClick={() => setPlayingVideoUrl(url)}
+                        className="group relative overflow-hidden rounded-xl border border-white/10 bg-black text-left"
+                        aria-label={`Lancer la vidéo commerciale ${i + 1}`}
+                      >
+                        {(() => {
+                          const info = resolveSimulationVideo(url);
+                          if (info.kind === 'embed' && info.thumb) return <img src={info.thumb} alt="" className="aspect-video w-full object-contain bg-black opacity-90 transition group-hover:opacity-100" loading="lazy" />;
+                          if (info.kind === 'embed') return <div className="aspect-video w-full bg-slate-900/80" />;
+                          return <video src={url} preload="metadata" muted playsInline className="aspect-video w-full object-contain bg-black opacity-90 transition group-hover:opacity-100" />;
+                        })()}
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <span className={`grid place-items-center rounded-full bg-[#2563EB]/90 text-white shadow-lg ring-2 ring-white/20 transition group-hover:scale-105 ${videoSize === 'small' ? 'h-10 w-10' : 'h-12 w-12'}`}>
+                            <Play className={`${videoSize === 'small' ? 'h-4 w-4' : 'h-5 w-5'} translate-x-0.5`} fill="currentColor" />
+                          </span>
+                        </div>
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-3 py-2">
+                          <p className={`${videoSize === 'small' ? 'text-[11px]' : 'text-xs'} font-semibold text-white`}>Cliquer pour présenter la vidéo</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })();
+          const mainCol = (
+            <div className="order-2 min-w-0 xl:order-none">
+              <Card className="p-5 sm:p-6">
+                {step === 1 && <StepClient {...stepProps} />}
+                {step === 2 && <StepLogement {...stepProps} />}
+                {step === 3 && <StepSolutions {...stepProps} />}
+                {step === 4 && <StepSimulation {...stepProps} />}
+                {step === 5 && <StepPrix {...stepProps} />}
+                {step === 6 && <StepRecap sim={sim} update={update} syncProspect={syncProspect} />}
+              </Card>
+              <div className="pt-5">
+                <div className="flex gap-3">
+                  {step === 4 ? (
+                    <>
+                      {step > 1 && (
+                        <Button variant="secondary" onClick={back} icon={ChevronLeft} className="flex-1 justify-center" size="lg">
+                          Précédent
+                        </Button>
+                      )}
+                      <Button onClick={run} className="flex-1 justify-center" size="lg">
+                        LANCER LA SIMULATION
+                      </Button>
+                    </>
+                  ) : step < TOTAL_STEPS ? (
+                    <>
+                      {step > 1 && (
+                        <Button variant="secondary" onClick={back} icon={ChevronLeft} className="flex-1 justify-center" size="lg">
+                          Précédent
+                        </Button>
+                      )}
+                      <Button
+                        onClick={next}
+                        disabled={!canContinue || (step === 3 && sim.solutions.length === 0)}
+                        iconRight={ChevronRight}
+                        className="flex-1 justify-center"
+                        size="lg"
+                      >
+                        Continuer
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          );
+
+          const sameSide = partnersSide === videoSide;
+          if (sameSide) {
+            const sideW = Math.max(partnersW, videoW);
+            const mediaCol = <aside className="order-1 min-w-0 xl:order-none">{partnersBlock}{videoBlock}</aside>;
+            const left = partnersSide === 'left';
+            return (
+              <div className="grid gap-5 xl:items-start" style={{ gridTemplateColumns: undefined }}>
+                <div className={`grid gap-5 xl:items-start ${left ? 'xl:grid-cols-[var(--mw)_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(0,1fr)_var(--mw)]'}`} style={{ ['--mw' as any]: `${sideW}px` }}>
+                  {left ? <>{mediaCol}{mainCol}</> : <>{mainCol}{mediaCol}</>}
+                </div>
+              </div>
+            );
+          }
+
+          const leftCol = (
+            <aside className="order-1 min-w-0 xl:order-none">
+              {partnersSide === 'left' ? partnersBlock : null}
+              {videoSide === 'left' ? videoBlock : null}
+            </aside>
+          );
+          const rightCol = (
+            <aside className="order-3 min-w-0 xl:order-none">
+              {partnersSide === 'right' ? partnersBlock : null}
+              {videoSide === 'right' ? videoBlock : null}
+            </aside>
+          );
+          return (
+            <div className="grid gap-5 xl:items-start xl:grid-cols-[var(--lw)_minmax(0,1fr)_var(--rw)]" style={{ ['--lw' as any]: `${partnersSide === 'left' ? partnersW : videoW}px`, ['--rw' as any]: `${partnersSide === 'right' ? partnersW : videoW}px` }}>
+              {leftCol}{mainCol}{rightCol}
+            </div>
+          );
+        })()}
       </div>
 
-      <div className="mx-auto max-w-xl px-5 pt-5">
-        <div className="flex gap-3">
-          {step === 4 ? (
-            <>
-              {step > 1 && (
-                <Button variant="secondary" onClick={back} icon={ChevronLeft} className="flex-1 justify-center" size="lg">
-                  Précédent
-                </Button>
-              )}
-              <Button onClick={run} className="flex-1 justify-center" size="lg">
-                LANCER LA SIMULATION
-              </Button>
-            </>
-          ) : step < TOTAL_STEPS ? (
-            <>
-              {step > 1 && (
-                <Button variant="secondary" onClick={back} icon={ChevronLeft} className="flex-1 justify-center" size="lg">
-                  Précédent
-                </Button>
-              )}
-              <Button
-                onClick={next}
-                disabled={!canContinue || (step === 3 && sim.solutions.length === 0)}
-                iconRight={ChevronRight}
-                className="flex-1 justify-center"
-                size="lg"
-              >
-                Continuer
-              </Button>
-            </>
-          ) : null}
-        </div>
-      </div>
+      {playingVideoUrl && (() => {
+        const info = resolveSimulationVideo(playingVideoUrl);
+        return (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label="Vidéo commerciale" onClick={() => setPlayingVideoUrl(null)}>
+            <div className="relative w-full max-w-4xl rounded-2xl border border-white/10 bg-[#0B1220] p-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <button type="button" onClick={() => setPlayingVideoUrl(null)} className="absolute -right-2 -top-2 z-10 grid h-9 w-9 place-items-center rounded-full border border-white/10 bg-[#111827] text-slate-200 hover:text-white" aria-label="Fermer la vidéo">
+                <X className="h-4 w-4" />
+              </button>
+              <div className="overflow-hidden rounded-xl bg-black">
+                {info.kind === 'embed' ? (
+                  <iframe
+                    src={info.src}
+                    title="Vidéo commerciale"
+                    className="aspect-video w-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                ) : (
+                  <video
+                    src={info.src}
+                    controls
+                    autoPlay
+                    playsInline
+                    preload="metadata"
+                    className="max-h-[75vh] w-full object-contain bg-black"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -292,8 +556,24 @@ export default function Wizard({ simId }: { simId: string }) {
 /* ------------------------------------------------------------------ */
 
 function StepClient({ sim, update }: Pick<StepProps, 'sim' | 'update'>) {
+  const { branding } = useBranding();
   const c = sim.client;
   const set = (patch: Partial<ClientInfo>) => update({ client: { ...c, ...patch } });
+  const consent = sim.consent;
+  const setConsent = (patch: Partial<NonNullable<Simulation['consent']>>) => {
+    const next = {
+      acceptedCGU: consent?.acceptedCGU ?? false,
+      acceptedContact: consent?.acceptedContact ?? false,
+      cguVersion: CGU_VERSION,
+      consentVersion: CONSENT_VERSION,
+      consentText: (branding.texteConsentementContact || `Vos informations sont utilisées uniquement pour vous recontacter au sujet de votre projet. En cochant cette case, vous confirmez vouloir être rappelé(e) pour une simulation gratuite et sans engagement.`).replace('{entreprise}', branding.nomCommercial || 'Mon organisation'),
+      consentedAt: Date.now(),
+      source: 'simulation' as const,
+      ...consent,
+      ...patch,
+    };
+    update({ consent: next });
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -311,6 +591,38 @@ function StepClient({ sim, update }: Pick<StepProps, 'sim' | 'update'>) {
       <div className="grid grid-cols-2 gap-3">
         <Field label="Code postal *"><input value={c.codePostal} onChange={(e) => set({ codePostal: e.target.value })} placeholder="83000" className={fieldClass} /></Field>
         <Field label="Ville *"><input value={c.ville} onChange={(e) => set({ ville: e.target.value })} placeholder="Toulon" className={fieldClass} /></Field>
+      </div>
+
+      <div className="rounded-xl border border-sky-400/20 bg-sky-500/5 p-4">
+        <p className="text-sm font-bold text-white">Consentement obligatoire</p>
+        <p className="mt-1 text-xs text-slate-400">
+          Avant de valider, merci d’accepter les conditions et de confirmer que nous pouvons vous recontacter.
+        </p>
+        <label className="mt-3 flex items-start gap-3 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={Boolean(consent?.acceptedCGU)}
+            onChange={(e) => setConsent({ acceptedCGU: e.target.checked, consentedAt: Date.now() })}
+          />
+          <span>
+            J’accepte les <a href="#/cgu" className="text-[#7DD3FC] underline">CGU</a> et les informations contractuelles applicables (version {CGU_VERSION}). *
+          </span>
+        </label>
+        <label className="mt-3 flex items-start gap-3 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={Boolean(consent?.acceptedContact)}
+            onChange={(e) => setConsent({ acceptedContact: e.target.checked, consentedAt: Date.now() })}
+          />
+          <span>
+            {(branding.texteConsentementContact || `Vos informations sont utilisées uniquement pour vous recontacter au sujet de votre projet. En cochant cette case, vous confirmez vouloir être rappelé(e) pour une simulation gratuite et sans engagement.`).replace('{entreprise}', branding.nomCommercial || 'Mon organisation')} (version {CONSENT_VERSION}). *
+          </span>
+        </label>
+        {!(consent?.acceptedCGU && consent?.acceptedContact) && (
+          <p className="mt-3 text-xs font-medium text-sky-200/90">Vos informations sont utilisées uniquement pour vous recontacter au sujet de votre projet, sans engagement. Cochez les cases pour continuer.</p>
+        )}
       </div>
     </div>
   );
@@ -377,6 +689,30 @@ function StepLogement({ sim, update }: Pick<StepProps, 'sim' | 'update'>) {
           <option value="aucun">Aucun</option>
         </select>
       </Field>
+
+      <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4">
+        <p className="text-sm font-bold text-white">Souhaitez-vous les aides de l'État ?</p>
+        <p className="mt-1 text-xs text-slate-400">Si oui, renseignez le revenu fiscal de référence du foyer pour estimer automatiquement les aides possibles.</p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => update({ souhaiteAidesEtat: true })} className={`rounded-xl border px-4 py-3 text-sm font-bold transition ${choiceCls(sim.souhaiteAidesEtat === true)}`}>Oui</button>
+          <button type="button" onClick={() => update({ souhaiteAidesEtat: false, revenuFiscalReference: undefined })} className={`rounded-xl border px-4 py-3 text-sm font-bold transition ${choiceCls(sim.souhaiteAidesEtat === false)}`}>Non</button>
+        </div>
+        {sim.souhaiteAidesEtat === true && (
+          <div className="mt-3">
+            <Field label="Revenu fiscal de référence du foyer (€)">
+              <input
+                type="number"
+                min={0}
+                value={sim.revenuFiscalReference ?? ''}
+                onChange={(e) => update({ revenuFiscalReference: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value)) })}
+                placeholder="Ex : 32000"
+                className={fieldClass}
+              />
+            </Field>
+            <p className="mt-2 text-[11px] text-slate-500">Estimation indicative uniquement. L'éligibilité définitive dépend des conditions officielles en vigueur.</p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -450,6 +786,8 @@ function StepSolutions({ sim, update }: Pick<StepProps, 'sim' | 'update'>) {
 
 function StepSimulation({ sim, onRun, onNext, solar, pac, setSolar, setPac, computed }: StepProps) {
   const questions: ReactNode[] = [];
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrStatus, setOcrStatus] = useState<string | null>(null);
 
   if (sim.solutions.includes('pv') && setSolar && solar) {
     questions.push(
@@ -473,12 +811,31 @@ function StepSimulation({ sim, onRun, onNext, solar, pac, setSolar, setPac, comp
           onChange={async (e) => {
             const f = e.target.files?.[0];
             if (!f) return;
-            const res = await extraireFacture(f);
-            if (res.consommationKwh) setSolar({ ...solar, consommationKwh: res.consommationKwh });
+            setOcrBusy(true);
+            setOcrStatus(null);
+            try {
+              const res = await extraireFacture(f);
+              if (res.mode === 'unavailable') {
+                setOcrStatus("L’analyse automatique n’est pas disponible. Saisissez les informations manuellement.");
+                return;
+              }
+              if (res.consommationKwh !== null) setSolar({ ...solar, consommationKwh: res.consommationKwh });
+              const details = [
+                res.consommationKwh !== null ? `${res.consommationKwh.toLocaleString('fr-FR')} kWh/an` : null,
+                res.montantEuros !== null ? `${res.montantEuros.toLocaleString('fr-FR')} €` : null,
+                res.fournisseur,
+              ].filter(Boolean).join(' · ');
+              setOcrStatus(details ? `Analyse terminée : ${details}. Vérifiez les informations.` : 'Aucune information détectée. Saisissez les valeurs manuellement.');
+            } catch (error) {
+              setOcrStatus(toUserFacingMessage(error, "Impossible d’analyser cette facture. Saisissez les informations manuellement."));
+            } finally {
+              setOcrBusy(false);
+            }
           }}
+          disabled={ocrBusy}
           className={`${fieldClass} file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white`}
         />
-        <p className="mt-1 text-xs text-slate-500">Extraction automatique (mode démo si pas d’API configurée). Vérifiez les valeurs.</p>
+        <p role="status" className="mt-1 text-xs text-slate-500">{ocrBusy ? 'Analyse de la facture…' : ocrStatus ?? 'Vérifiez les valeurs saisies avant de poursuivre.'}</p>
       </div>,
     );
   }
@@ -560,25 +917,18 @@ function StepSimulation({ sim, onRun, onNext, solar, pac, setSolar, setPac, comp
 /* ÉTAPE 5 : PRIX ET PROPOSITION                                      */
 /* ------------------------------------------------------------------ */
 
-function StepPrix({ sim, update }: Pick<StepProps, 'sim' | 'update'>) {
+function StepPrix({ sim }: Pick<StepProps, 'sim'>) {
   const results = sim.resultats ?? [];
-  const aidesTotales = results.reduce((a, r) => a + (r.aidesEstimeesEuros ?? 0), 0);
+  const aidesTotales = results.length > 0 ? (results[0]?.aidesEstimeesEuros ?? 0) : 0;
   const projet = results.length > 1 ? combinerSolutions(results, aidesTotales) : null;
-
-  const envoyer = () => {
-    update({ statut: 'proposition-envoyee' });
-    const subject = encodeURIComponent(`Proposition Maison du Web Numérique – ${sim.client.prenom} ${sim.client.nom}`);
-    const body = encodeURIComponent(`Bonjour,\n\nVeuillez trouver la proposition énergétique pour ${sim.client.prenom} ${sim.client.nom} (${sim.client.ville}).\n\nCordialement,\nMaison du Web Numérique`);
-    window.location.href = `mailto:?subject=${subject}&body=${body}`;
-  };
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-xl font-black tracking-tight text-white">VOICI LA SOLUTION POUR VOTRE MAISON</p>
 
       {projet && (
-        <div className="rounded-2xl border border-[#D4AF37]/25 bg-[#D4AF37]/[0.07] p-5">
-          <p className="text-base font-black text-[#F0D98A]">Projet mixte — synthèse</p>
+        <div className="rounded-2xl border border-[#00E5FF]/25 bg-[#00E5FF]/[0.07] p-5">
+          <p className="text-base font-black text-[#7DD3FC]">Projet mixte — synthèse</p>
           <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
             <Metric label="Investissement total" value={`${projet.investissementTotal.toLocaleString('fr-FR')} €`} />
             <Metric label="Économies annuelles" value={`${projet.economieAnnuelleTotale.toLocaleString('fr-FR')} €/an`} />
@@ -627,7 +977,7 @@ function StepPrix({ sim, update }: Pick<StepProps, 'sim' | 'update'>) {
                 <p className="text-sm text-slate-400">Prix TTC (TVA 20 %, à confirmer) : {calculerPrixTTC(investissement, 20).toLocaleString('fr-FR')} €</p>
               </div>
             ) : (
-              <p className="mt-3 text-sm font-semibold text-[#F0D98A]">Votre simulation technique est terminée. Le chiffrage personnalisé sera validé par notre direction.</p>
+              <p className="mt-3 text-sm font-semibold text-[#7DD3FC]">Votre simulation technique est terminée. Le chiffrage personnalisé sera validé par notre direction.</p>
             )}
             {aide != null && <p className="mt-1 text-sm text-slate-300">Aides potentielles (indicatives) : {aide.toLocaleString('fr-FR')} €</p>}
             {reste != null && <p className="mt-1 text-sm font-bold text-white">Reste à charge indicatif : {reste.toLocaleString('fr-FR')} €</p>}
@@ -650,8 +1000,7 @@ function StepPrix({ sim, update }: Pick<StepProps, 'sim' | 'update'>) {
       })}
 
       <div className="flex gap-3">
-        <Button variant="secondary" icon={Send} onClick={envoyer} className="flex-1 justify-center">ENVOYER</Button>
-        <Button variant="secondary" icon={Download} onClick={() => genererPropositionPDF(sim, results)} className="flex-1 justify-center">PDF</Button>
+        <Button variant="secondary" icon={Download} onClick={() => { void genererPropositionPDF(sim, results).catch((e) => alert(toUserFacingMessage(e, 'Impossible de générer le document.'))); }} className="flex-1 justify-center">TÉLÉCHARGER LE PDF</Button>
       </div>
     </div>
   );
@@ -662,37 +1011,196 @@ function StepPrix({ sim, update }: Pick<StepProps, 'sim' | 'update'>) {
 /* ------------------------------------------------------------------ */
 
 function StepRecap({ sim, update, syncProspect }: Pick<StepProps, 'sim' | 'update' | 'syncProspect'>) {
+  const { updateProspect, prospects } = useApp();
+  const { branding } = useBranding();
   const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [proposalRef, setProposalRef] = useState<string | null>(null);
+  const [createdProposalId, setCreatedProposalId] = useState<string | null>(null);
+  const [propPhotos, setPropPhotos] = useState<string[]>(sim.photos ?? []);
+  const [propPhotoUploading, setPropPhotoUploading] = useState(false);
+  const [propVideos, setPropVideos] = useState<string[]>(sim.videos ?? []);
+  const [propVideoUploading, setPropVideoUploading] = useState(false);
+  const [showRdv, setShowRdv] = useState(false);
+  const [rdvSaving, setRdvSaving] = useState(false);
+  const [rdvSaved, setRdvSaved] = useState(false);
+  const [proposalGenerating, setProposalGenerating] = useState(false);
+  const [rdvForm, setRdvForm] = useState({
+    date: '',
+    heure: '09:00',
+    intervenant: 'technicien',
+    objet: '',
+    adresse: [sim.client.adresse, sim.client.codePostal, sim.client.ville].filter(Boolean).join(', '),
+  });
+
+  const addProposalPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    setPropPhotoUploading(true);
+    try {
+      const next: string[] = [...propPhotos];
+      for (const file of files) {
+        if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) continue;
+        const dataUrl = await new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onerror = () => reject(new Error('Lecture image impossible')); r.onload = () => resolve(r.result as string); r.readAsDataURL(file); });
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => { const i = new Image(); i.onerror = () => reject(new Error('Image invalide')); i.onload = () => resolve(i); i.src = dataUrl; });
+        const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas'); canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d'); if (!ctx) { next.push(dataUrl); continue; }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        let photoUrl = compressed;
+        if (createdProposalId) {
+          const blob = await (await fetch(compressed)).blob();
+          const f = new File([blob], (file.name.replace(/\.[^.]+$/, '') || 'photo') + '.jpg', { type: 'image/jpeg' });
+          const up = await uploadPassagePhoto(createdProposalId, f);
+          if (up?.url) photoUrl = up.url;
+        }
+        next.push(photoUrl);
+      }
+      setPropPhotos(next);
+      update({ photos: next });
+      if (createdProposalId) {
+        try { await saveProposal({ id: createdProposalId, reference: proposalRef ?? createProposalRef(), status: 'brouillon', totalHT: (sim.resultats ?? []).reduce((a,r)=>a+(r.coutInstallationEuros ?? r.investissement ?? 0),0), totalTVA: Math.round((sim.resultats ?? []).reduce((a,r)=>a+(r.coutInstallationEuros ?? r.investissement ?? 0),0)*0.055*100)/100, totalTTC: (sim.resultats ?? []).reduce((a,r)=>a+(r.coutInstallationEuros ?? r.investissement ?? 0),0) + Math.round((sim.resultats ?? []).reduce((a,r)=>a+(r.coutInstallationEuros ?? r.investissement ?? 0),0)*0.055*100)/100, photos: next, simulationId: sim.id, prospectId: sim.prospectId, companyId: sim.companyId ?? sim.societeId, ownerId: sim.createdBy ?? sim.ownerId, createdAt: Date.now(), updatedAt: Date.now() } as any); } catch {}
+      }
+    } finally { setPropPhotoUploading(false); e.target.value = ''; }
+  };
+
+  const addProposalVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    setPropVideoUploading(true);
+    try {
+      const next: string[] = [...propVideos];
+      for (const file of files) {
+        if (!/^video\/(mp4|webm|quicktime|x-m4v)$/i.test(file.type) && !/\.(mp4|webm|mov|m4v)$/i.test(file.name)) continue;
+        if (file.size > 25 * 1024 * 1024) { alert('Vidéo trop volumineuse (max 25 Mo).'); continue; }
+        let videoUrl = '';
+        try {
+          const up = await uploadPassagePhoto(createdProposalId || sim.id, file);
+          if (up?.url) videoUrl = up.url;
+        } catch {}
+        if (!videoUrl) {
+          // fallback small local blob URL (session) - not persisted as dataURL to avoid huge storage
+          videoUrl = URL.createObjectURL(file);
+        }
+        next.push(videoUrl);
+      }
+      setPropVideos(next);
+      update({ videos: next });
+    } finally { setPropVideoUploading(false); e.target.value = ''; }
+  };
 
   if (confirmation) {
+    const isProp = confirmation === 'proposition';
     return (
-      <div className="py-6 text-center">
-        <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-emerald-500/15 text-emerald-300">
-          <Check className="h-8 w-8" aria-hidden />
+      <div className="py-6">
+        <div className="text-center">
+          <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-emerald-500/15 text-emerald-300"><Check className="h-8 w-8" aria-hidden /></div>
+          <p className="mt-4 text-2xl font-black tracking-tight text-white">{isProp ? 'PROPOSITION CRÉÉE' : 'SIMULATION ENREGISTRÉE AVEC SUCCÈS'}</p>
+          <p className="mt-2 text-sm text-slate-400">{isProp ? `La proposition ${proposalRef ?? ''} a été créée et liée au dossier. Ajoutez des photos, générez le PDF ou finalisez.` : 'Le dossier et la fiche prospect ont été enregistrés dans le CRM.'}</p>
         </div>
-        <p className="mt-4 text-2xl font-black tracking-tight text-white">SIMULATION ENREGISTRÉE AVEC SUCCÈS</p>
-        <p className="mt-2 text-sm text-slate-400">Le dossier et la fiche prospect ont été enregistrés dans le CRM.</p>
-        <Button className="mt-6 w-full justify-center" size="lg" onClick={() => { window.location.hash = ''; }}>
-          RETOUR À L’ACCUEIL
-        </Button>
+
+        {isProp && (
+          <Card className="mt-6 p-5 border-[#00E5FF]/20 bg-[#00E5FF]/[0.03]">
+            <p className="text-sm font-bold text-white flex items-center gap-2"><Camera className="h-4 w-4 text-[#7DD3FC]" /> Dossier photo (PNG/JPG)</p>
+            <p className="mt-1 text-xs text-slate-400">Ajoutez des photos du dossier (façade, toiture, compteur, justificatif...). Elles sont liées à la simulation/proposition.</p>
+            <input type="file" accept="image/png,image/jpeg,image/jpg,image/webp" multiple onChange={(e) => void addProposalPhoto(e)} className={fieldClass + ' mt-3 file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white'} />
+            {propPhotoUploading && <p className="mt-2 text-xs text-slate-400">Téléversement/compression en cours...</p>}
+            {propPhotos.length > 0 && (
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {propPhotos.map((url, i) => <img key={i} src={url} alt={`Photo ${i + 1}`} className="h-28 w-full rounded-xl border border-white/10 object-cover" />)}
+              </div>
+            )}
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <Button variant="secondary" icon={Download} onClick={() => { void genererPropositionPDF(sim, sim.resultats ?? []).catch((err) => alert(toUserFacingMessage(err, 'Impossible de générer le document.'))); }} className="justify-center">Générer la proposition PDF</Button>
+              </div>
+          </Card>
+        )}
+
+        <div className="mt-6 flex flex-col gap-2 sm:flex-row">
+          {isProp && <Button variant="secondary" onClick={() => setConfirmation(null)} className="justify-center">Retour au récapitulatif</Button>}
+          <Button className="justify-center flex-1" size="lg" onClick={() => { window.location.hash = '#/'; window.dispatchEvent(new HashChangeEvent('hashchange')); window.scrollTo({ top: 0, behavior: 'auto' }); }}>RETOUR À L'ACCUEIL</Button>
+        </div>
       </div>
     );
   }
 
-  const enregistrer = () => {
-    const next: Simulation = { ...sim, statut: 'enregistrée', updatedAt: Date.now() };
-    update({ statut: 'enregistrée' });
-    syncProspect?.(next, 'simulation-effectuee');
-    setConfirmation('enregistrée');
+  const planifierRdv = async () => {
+    if (!rdvForm.date) { alert('Veuillez choisir une date de rendez-vous.'); return; }
+    if (rdvSaving) return;
+    setRdvSaving(true);
+    try {
+      const intervenantLabel: Record<string, string> = { technicien: 'Technicien', installateur: 'Installateur / poseur', poseur: 'Poseur', commercial: 'Commercial', autre: 'Autre intervenant' };
+      const rdvDate = new Date(`${rdvForm.date}T${rdvForm.heure || '09:00'}:00`);
+      const isoDate = Number.isNaN(rdvDate.getTime()) ? new Date(rdvForm.date).toISOString() : rdvDate.toISOString();
+      const existing = await fetchAppointments(sim.companyId ?? sim.societeId);
+      const dup = existing.find((x) => x.simulationId === sim.id && x.date?.slice(0,16) === isoDate.slice(0,16));
+      if (dup) { alert('Un rendez-vous existe déjà pour ce créneau.'); setRdvSaving(false); return; }
+      const a = createAppointment({
+        prospectId: sim.prospectId,
+        simulationId: sim.id,
+        clientNom: `${sim.client.prenom ?? ''} ${sim.client.nom ?? ''}`.trim() || 'Client',
+        date: isoDate,
+        heure: rdvForm.heure || undefined,
+        adresse: rdvForm.adresse?.trim() || [sim.client.adresse, sim.client.codePostal, sim.client.ville].filter(Boolean).join(', ') || undefined,
+        canal: 'adresse',
+        type: rdvForm.intervenant === 'commercial' ? 'rdv-commercial' : 'visite-technique',
+        objet: rdvForm.objet.trim() || `Rendez-vous ${intervenantLabel[rdvForm.intervenant] ?? rdvForm.intervenant}`,
+        commentaire: `Intervenant demandé : ${intervenantLabel[rdvForm.intervenant] ?? rdvForm.intervenant}`,
+        statut: 'programme',
+        companyId: sim.companyId ?? sim.societeId,
+        ownerId: sim.createdBy ?? sim.ownerId,
+      });
+      await saveAppointment(a);
+      setRdvSaved(true);
+      setShowRdv(false);
+    } catch (e) {
+      console.error('[MDWN] planifierRdv failed:', e);
+      alert(toUserFacingMessage(e, 'Impossible de planifier le rendez-vous. Vérifiez les informations puis réessayez.'));
+    } finally {
+      setRdvSaving(false);
+    }
   };
 
-  const envoyer = () => {
-    const next: Simulation = { ...sim, statut: 'proposition-envoyee', updatedAt: Date.now() };
-    update({ statut: 'proposition-envoyee' });
-    syncProspect?.(next, 'devis-envoye');
-    const subject = encodeURIComponent(`Proposition Maison du Web Numérique – ${sim.client.prenom} ${sim.client.nom}`);
-    const body = encodeURIComponent(`Bonjour,\n\nVeuillez trouver la proposition énergétique pour ${sim.client.prenom} ${sim.client.nom} (${sim.client.ville}).\n\nCordialement,\nMaison du Web Numérique`);
-    window.location.href = `mailto:?subject=${subject}&body=${body}`;
+  const genererPropositionPDFAction = async () => {
+    if (proposalGenerating) return;
+    setProposalGenerating(true);
+    try {
+      const results = sim.resultats ?? [];
+      const totalHT = results.reduce((a, r) => a + (r.coutInstallationEuros ?? r.investissement ?? 0), 0);
+      const totalTVA = Math.round(totalHT * 0.055 * 100) / 100;
+      const totalTTC = totalHT + totalTVA;
+      const aidesIndicatives = results.length > 0 ? (results[0]?.aidesEstimeesEuros ?? 0) : 0;
+      const proposalId = createdProposalId ?? genId();
+      const reference = proposalRef ?? createProposalRef();
+      const proposal = createDraftProposal({
+        id: proposalId,
+        reference,
+        simulationId: sim.id,
+        prospectId: sim.prospectId,
+        companyId: sim.companyId ?? sim.societeId,
+        ownerId: sim.createdBy ?? sim.ownerId,
+        status: 'brouillon',
+        totalHT,
+        totalTVA,
+        totalTTC,
+        aidesIndicatives,
+        photos: propPhotos,
+        videos: propVideos,
+      });
+      await saveProposal(proposal);
+      const next: Simulation = { ...sim, statut: 'proposition-envoyee', updatedAt: Date.now(), photos: propPhotos, videos: propVideos };
+      update({ statut: 'proposition-envoyee', photos: propPhotos, videos: propVideos });
+      syncProspect?.(next, 'devis-envoye');
+      setProposalRef(reference);
+      setCreatedProposalId(proposalId);
+      await genererPropositionPDF({ ...sim, photos: propPhotos, videos: propVideos }, results);
+      setConfirmation('proposition');
+    } catch (e) {
+      console.error('[MDWN] genererPropositionPDFAction failed:', e);
+      alert(toUserFacingMessage(e, 'Impossible de générer le document.'));
+    } finally {
+      setProposalGenerating(false);
+    }
   };
 
   return (
@@ -703,14 +1211,173 @@ function StepRecap({ sim, update, syncProspect }: Pick<StepProps, 'sim' | 'updat
           <RecapRow label="Client" value={`${sim.client.prenom} ${sim.client.nom}`} />
           <RecapRow label="Logement" value={`${sim.logement.surface} m², ${sim.logement.occupants} occupant${sim.logement.occupants > 1 ? 's' : ''}`} />
           <RecapRow label="Solutions" value={(sim.solutions ?? []).map((s) => SOLUTION_LABEL[s]).join(', ') || '—'} />
+          <RecapRow label="Consentement" value={sim.consent?.acceptedCGU && sim.consent?.acceptedContact ? `Accepté (${sim.consent.cguVersion})` : 'Manquant'} />
         </div>
       </div>
 
+      <Card className="p-4 sm:p-5 border-white/10 bg-white/[0.02]">
+        <p className="text-sm font-bold text-white">Dossier média (photos & vidéos)</p>
+        <p className="mt-1 text-xs text-slate-400">Ajoutez des photos et vidéos au dossier. Ils sont sauvegardés et synchronisés avec la direction.</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-semibold text-slate-300">Ajouter des photos (PNG/JPG)</span>
+            <input type="file" accept="image/png,image/jpeg,image/jpg,image/webp" multiple onChange={(e) => void addProposalPhoto(e)} className={fieldClass + ' file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white'} />
+            {propPhotoUploading && <p className="mt-1 text-xs text-slate-400">Téléversement photos...</p>}
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-semibold text-slate-300">Ajouter des vidéos (MP4/WebM/Mov, max 25 Mo)</span>
+            <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" multiple onChange={(e) => void addProposalVideo(e)} className={fieldClass + ' file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white'} />
+            {propVideoUploading && <p className="mt-1 text-xs text-slate-400">Téléversement vidéos...</p>}
+          </label>
+        </div>
+        {propPhotos.length > 0 && (
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {propPhotos.map((url, i) => (
+              <div key={i} className="relative">
+                <img src={url} alt={`Photo ${i + 1}`} className="h-28 w-full rounded-xl border border-white/10 object-cover" />
+                <button type="button" onClick={() => { const next = propPhotos.filter((_, j) => j !== i); setPropPhotos(next); update({ photos: next }); }} className="absolute right-1 top-1 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] text-white">Retirer</button>
+              </div>
+            ))}
+          </div>
+        )}
+        {propVideos.length > 0 && (
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {propVideos.map((url, i) => (
+              <div key={i} className="relative rounded-xl border border-white/10 bg-black/20 p-1">
+                <video src={url} controls className="h-36 w-full rounded-lg object-cover" />
+                <button type="button" onClick={() => { const next = propVideos.filter((_, j) => j !== i); setPropVideos(next); update({ videos: next }); }} className="absolute right-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] text-white">Retirer</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
       <div className="flex flex-col gap-3">
-        <Button onClick={enregistrer} size="lg" className="justify-center">ENREGISTRER</Button>
-        <Button variant="secondary" icon={Send} onClick={envoyer} size="lg" className="justify-center">ENVOYER À LA DIRECTION</Button>
-        <Button variant="secondary" icon={Download} onClick={() => genererPropositionPDF(sim, sim.resultats ?? [])} size="lg" className="justify-center">GÉNÉRER LA PROPOSITION PDF</Button>
+        <Button onClick={() => void genererPropositionPDFAction()} size="lg" icon={Download} className="justify-center" disabled={proposalGenerating}>{proposalGenerating ? 'Génération en cours...' : 'GÉNÉRER ET TÉLÉCHARGER LA PROPOSITION PDF'}</Button>
       </div>
+            {(() => { const p = prospects.find((x) => x.id === sim.prospectId); if (!p) return null; return (
+        <Card className="p-4 sm:p-5 border-white/10 bg-white/[0.02]">
+          <p className="text-sm font-bold text-white">Suivi vente (après bon pour accord)</p>
+          <p className="mt-1 text-xs text-slate-400">Marquez le statut de la vente pour ce client. Il sera visible dans Mes prospects.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {([
+              ['acceptee','Accepté','bg-emerald-500/15 text-emerald-300 border-emerald-500/30'],
+              ['refusee','Refusé','bg-red-500/15 text-red-300 border-red-500/30'],
+              ['en-attente','En attente','bg-sky-500/15 text-sky-300 border-sky-500/30'],
+              ['a-recontacter','À recontacter','bg-sky-500/15 text-sky-300 border-sky-500/30'],
+            ] as const).map(([val,label,cls]) => (
+              <button key={val} type="button" onClick={() => {
+                const patch: any = { statutVente: val };
+                if (val === 'acceptee') patch.statut = 'gagne';
+                if (val === 'refusee') patch.statut = 'perdu';
+                if (val === 'a-recontacter') patch.statut = 'a-rappeler';
+                if (val !== 'a-recontacter') patch.dateRappelVente = undefined;
+                updateProspect(p.id, patch);
+              }} className={`rounded-lg border px-3 py-2 text-xs font-bold transition ${p.statutVente===val ? cls : 'border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'}`}>{label}</button>
+            ))}
+          </div>
+          {p.statutVente === 'a-recontacter' && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <label className="text-[11px] text-slate-400">Date de rappel :</label>
+              <input type="date" value={p.dateRappelVente ?? ''} onChange={(e) => updateProspect(p.id, { dateRappelVente: e.target.value || undefined })} className={fieldClass + ' w-auto px-3 py-1.5 text-xs'} />
+              {p.dateRappelVente && <span className="text-[11px] text-sky-300">Rappel prévu le {new Date(p.dateRappelVente).toLocaleDateString('fr-FR')}</span>}
+            </div>
+          )}
+          <div className="mt-3">
+            <label className="mb-1 block text-[11px] text-slate-400">Description du suivi</label>
+            <textarea value={p.noteVente ?? ''} onChange={(e) => updateProspect(p.id, { noteVente: e.target.value })} placeholder={`Ex: Par téléphone ou rendez-vous à l'adresse ${[p.adresse,p.codePostal,p.ville].filter(Boolean).join(' ') || ''}`.trim()} className={fieldClass + ' min-h-[64px] w-full px-3 py-2 text-xs'} />
+            <p className="mt-1 text-[11px] text-slate-500">Adresse client : {[p.adresse, p.codePostal, p.ville].filter(Boolean).join(' ') || 'Non renseignée'}</p>
+          </div>
+          <div className="mt-3 flex justify-end">
+            <button type="button" onClick={() => { updateProspect(p.id, { statutVente: p.statutVente, noteVente: p.noteVente ?? '', dateRappelVente: p.dateRappelVente, updatedAt: Date.now() } as any); alert('Suivi validé. Visible dans le tableau de bord Direction.'); }} className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/20">Valider le suivi</button>
+          </div>
+        </Card>
+      ); })()}
+
+      <Card className="p-4 sm:p-5 border-emerald-500/20 bg-emerald-500/[0.04]">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-sm font-bold text-white flex items-center gap-2"><CalendarClock className="h-4 w-4 text-emerald-300" /> Proposer un rendez-vous</p>
+            <p className="mt-1 text-xs text-slate-400">Planifiez une visite avec un technicien, installateur/poseur ou un autre commercial.</p>
+          </div>
+          {!rdvSaved && (
+            <Button variant="secondary" size="sm" onClick={() => setShowRdv((v) => !v)}>{showRdv ? 'Fermer' : 'Planifier'}</Button>
+          )}
+        </div>
+
+        {rdvSaved && (
+          <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-3 text-sm text-emerald-200">
+            <p>Rendez-vous planifié. Ajoutez-le à votre agenda pour ne pas l'oublier.</p>
+            <div className="mt-3">
+              <CalendarActions
+                appointment={{
+                  id: `rdv-${sim.id}-${rdvForm.date}`,
+                  clientNom: `${sim.client.prenom} ${sim.client.nom}`.trim() || 'Client',
+                  date: (() => { const d = new Date(`${rdvForm.date}T${rdvForm.heure || '09:00'}:00`); return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString(); })(),
+                  adresse: [sim.client.adresse, sim.client.codePostal, sim.client.ville].filter(Boolean).join(' '),
+                  objet: rdvForm.objet || `RDV qualifié – ${sim.client.prenom} ${sim.client.nom}`.trim(),
+                  commentaire: 'Rendez-vous qualifié planifié depuis la simulation.',
+                  type: 'rdv-commercial',
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {showRdv && !rdvSaved && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-300">Date</span>
+              <input type="date" className={fieldClass} value={rdvForm.date} onChange={(e) => setRdvForm((f) => ({ ...f, date: e.target.value }))} />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-300">Heure</span>
+              <input type="time" className={fieldClass} value={rdvForm.heure} onChange={(e) => setRdvForm((f) => ({ ...f, heure: e.target.value }))} />
+            </label>
+            <label className="block sm:col-span-2">
+              <span className="mb-1.5 block text-xs font-bold text-slate-300">Intervenant</span>
+              <select className={fieldClass} value={rdvForm.intervenant} onChange={(e) => setRdvForm((f) => ({ ...f, intervenant: e.target.value }))}>
+                <option value="technicien">Technicien</option>
+                <option value="installateur">Installateur / poseur</option>
+                <option value="poseur">Poseur</option>
+                <option value="commercial">Autre commercial</option>
+                <option value="autre">Autre intervenant</option>
+              </select>
+            </label>
+            <label className="block sm:col-span-2">
+              <span className="mb-1.5 block text-xs font-bold text-slate-300">Adresse du rendez-vous</span>
+              <div className="flex gap-2">
+                <input className={fieldClass} value={rdvForm.adresse} onChange={(e) => setRdvForm((f) => ({ ...f, adresse: e.target.value }))} placeholder="Adresse du client" />
+                <button type="button" onClick={() => { const a = [sim.client.adresse, sim.client.codePostal, sim.client.ville].filter(Boolean).join(', '); setRdvForm((f)=>({ ...f, adresse: a })); navigator.clipboard?.writeText(a).catch(()=>{}); }} className="shrink-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 text-xs text-slate-300 hover:text-white">Auto/Copier</button>
+              </div>
+            </label>
+            <label className="block sm:col-span-2">
+              <span className="mb-1.5 block text-xs font-bold text-slate-300">Objet / notes (optionnel)</span>
+              <input className={fieldClass} value={rdvForm.objet} onChange={(e) => setRdvForm((f) => ({ ...f, objet: e.target.value }))} placeholder="Ex. Visite technique pour validation installation" />
+            </label>
+            <div className="sm:col-span-2 flex justify-end">
+              <Button onClick={() => void planifierRdv()} disabled={rdvSaving}>{rdvSaving ? 'Planification...' : 'Confirmer le rendez-vous'}</Button>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {([branding.videoUrl1, branding.videoUrl2, branding.videoUrl3].filter((u): u is string => Boolean(u && u.trim()))) .length > 0 && (
+        <Card className="p-4 sm:p-5 border-[#4285F4]/20 bg-[#4285F4]/[0.04]">
+          <p className="text-sm font-bold text-white">Vidéos utiles pour votre projet</p>
+          <p className="mt-1 text-xs text-slate-400">Ressources vidéo sélectionnées par votre entreprise pour vous guider.</p>
+          <div className="mt-3 flex flex-col gap-2">
+            {[branding.videoUrl1, branding.videoUrl2, branding.videoUrl3].filter((u): u is string => Boolean(u && u.trim())).map((url, i) => (
+              <a key={url + i} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-[#7DD3FC] hover:bg-white/[0.06] hover:text-white transition break-all">
+                <span className="shrink-0 text-xs font-bold text-slate-400">Vidéo {i + 1}</span>
+                <span className="underline underline-offset-2">{url}</span>
+              </a>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <p className="text-xs text-slate-500">La proposition est créée en brouillon. La signature électronique et l’envoi automatique ne sont pas encore disponibles.</p>
     </div>
   );
 }

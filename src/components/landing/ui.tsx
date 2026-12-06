@@ -2,15 +2,14 @@ import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode }
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useReducedMotion } from 'motion/react';
+import MwnGlassMark from '../MwnGlassMark';
 
 gsap.registerPlugin(ScrollTrigger);
 
-export function LogoMark({ className = 'h-9 w-9' }: { className?: string }) {
+export function LogoMark({ className = 'h-11 w-[8.75rem] sm:h-[3.75rem] sm:w-[12rem]' }: { className?: string }) {
   return (
-    <span className={`relative grid shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#2563EB] via-[#38BDF8] to-[#D4AF37] p-px shadow-[0_0_22px_rgba(37,99,235,0.35)] ${className}`}>
-      <span className="grid h-full w-full place-items-center rounded-[11px] bg-[#050811]">
-        <span className="text-[13px] font-black tracking-tight text-white">M</span>
-      </span>
+    <span className={`relative block shrink-0 ${className}`}>
+      <MwnGlassMark className="absolute inset-0" />
     </span>
   );
 }

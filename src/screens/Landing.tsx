@@ -4,15 +4,16 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useReducedMotion } from 'motion/react';
 import Header from '../components/landing/Header';
 import Hero from '../components/landing/Hero';
-import ProductShowcase from '../components/landing/ProductShowcase';
-import AnimatedFeatures from '../components/landing/AnimatedFeatures';
-import CustomizationSection from '../components/landing/CustomizationSection';
+import SectorsSection from '../components/landing/SectorsSection';
+import SimulationDemo from '../components/landing/SimulationDemo';
+import DemoShowcase from '../components/landing/DemoShowcase';
 import DashboardDemo from '../components/landing/DashboardDemo';
 import PricingCalculator from '../components/landing/PricingCalculator';
 import Testimonials from '../components/landing/Testimonials';
 import FAQ from '../components/landing/FAQ';
 import FinalCTA from '../components/landing/FinalCTA';
 import Footer from '../components/landing/Footer';
+import SilkyCursor from '../components/landing/effects/SilkyCursor';
 import { SEAT_PRICE, clampSeats } from '../components/landing/constants';
 import { useAuth } from '../state/AuthContext';
 
@@ -53,14 +54,15 @@ export default function Landing() {
   }, []);
 
   return (
-    <div ref={rootRef} className="min-h-full bg-[#050811] text-slate-100 selection:bg-[#00E5FF]/30">
+    <div ref={rootRef} className="min-h-full bg-[#050811]/40 text-slate-100 selection:bg-[#00E5FF]/30">
+      <SilkyCursor />
       <a href="#contenu" onClick={(e) => { e.preventDefault(); document.getElementById('contenu')?.focus(); }} className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-[#050811]">Aller au contenu</a>
       <Header user={user} onSignup={goSignup} onLogin={goLogin} onApp={goApp} scrollToSection={scrollToSection} />
       <main id="contenu" tabIndex={-1} className="outline-none">
-        <Hero onSignup={goSignup} scrollToSection={scrollToSection} />
-        <ProductShowcase />
-        <AnimatedFeatures />
-        <CustomizationSection />
+        <Hero scrollToSection={scrollToSection} />
+        <SectorsSection />
+        <SimulationDemo />
+        <DemoShowcase />
         <DashboardDemo />
         <PricingCalculator seats={seats} setSeats={(n) => setSeats(clampSeats(n))} onSignup={goSignup} />
         <Testimonials />

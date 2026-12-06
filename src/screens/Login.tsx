@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, LockKeyhole, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRight, LockKeyhole } from 'lucide-react';
 import { useAuth } from '../state/AuthContext';
 import { useBranding } from '../state/BrandingContext';
 import { LOCAL_AUTH_ENABLED } from '../lib/auth';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { isFirebaseConfigured } from '../lib/firebaseClient';
+import { toUserFacingMessage } from '../lib/userErrors';
+import BrandLogo from '../components/BrandLogo';
+import AuthInspiration, { AuthLoadingScreen } from '../components/AuthInspiration';
 
 interface LoginProps {
   initialMode?: 'login' | 'signup';
@@ -20,24 +23,8 @@ export default function Login({ initialMode = 'login' }: LoginProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const canUsePassword = isSupabaseConfigured || LOCAL_AUTH_ENABLED;
-
-  if (!canUsePassword) {
-    return (
-      <div className="flex min-h-full items-center justify-center bg-[#090B10] px-5 py-10 text-slate-100">
-        <div className="w-full max-w-lg rounded-2xl border border-red-400/20 bg-[#111520] p-6">
-          <div className="flex items-center gap-2 text-red-300">
-            <ShieldAlert className="h-5 w-5" aria-hidden />
-            <p className="text-sm font-bold uppercase tracking-wider">Authentification désactivée</p>
-          </div>
-          <h1 className="mt-3 text-xl font-black text-white">Supabase Auth requis</h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            Aucun mode local/démo n’est autorisé. Configurez <code className="rounded bg-white/5 px-1 py-0.5">VITE_SUPABASE_URL</code> et <code className="rounded bg-white/5 px-1 py-0.5">VITE_SUPABASE_ANON_KEY</code>. En développement uniquement, vous pouvez définir <code className="rounded bg-white/5 px-1 py-0.5">VITE_DEMO_MODE=true</code>.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const canUsePassword = isFirebaseConfigured || LOCAL_AUTH_ENABLED;
+  if (!canUsePassword) return null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,7 +44,7 @@ export default function Login({ initialMode = 'login' }: LoginProps) {
         window.location.hash = '';
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur de connexion.');
+      setError(toUserFacingMessage(err, 'Impossible de vous connecter. Vérifiez vos identifiants puis réessayez.'));
     } finally {
       setLoading(false);
     }
@@ -69,7 +56,7 @@ export default function Login({ initialMode = 'login' }: LoginProps) {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Connexion Google impossible.');
+      setError(toUserFacingMessage(err, 'La connexion avec Google est momentanément indisponible.'));
       setGoogleLoading(false);
     }
   };
@@ -78,10 +65,13 @@ export default function Login({ initialMode = 'login' }: LoginProps) {
     'w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3.5 text-base font-medium text-white placeholder:text-slate-500 transition focus:border-[#38BDF8]/60 focus:bg-white/[0.06] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/20';
 
   return (
-    <div className="relative flex min-h-full flex-col bg-[#090B10] px-5 py-10 text-slate-100">
+    <div className="relative flex min-h-full flex-col bg-[#090B10]/55 px-5 py-10 text-slate-100">
+      {(loading || googleLoading) && (
+        <AuthLoadingScreen message={googleLoading ? 'Redirection vers Google…' : 'Connexion en cours…'} />
+      )}
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className="absolute -top-32 left-1/2 h-80 w-[600px] -translate-x-1/2 rounded-full bg-[#2563EB]/20 blur-[120px]" />
-        <div className="absolute bottom-0 right-0 h-64 w-64 rounded-full bg-[#D4AF37]/10 blur-[110px]" />
+        <div className="absolute bottom-0 right-0 h-64 w-64 rounded-full bg-[#00E5FF]/10 blur-[110px]" />
       </div>
 
       <div className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
@@ -96,158 +86,75 @@ export default function Login({ initialMode = 'login' }: LoginProps) {
           Retour au site
         </button>
 
-        <div className="flex items-center gap-2.5">
-          <span className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-[#2563EB] via-[#38BDF8] to-[#D4AF37] p-px">
-            <span className="grid h-full w-full place-items-center rounded-[11px] bg-[#090B10] text-sm font-black text-white">
-              M
-            </span>
-          </span>
-          <div>
+        <div className="flex items-center justify-between gap-4">
+          <div className="shrink-0">
+            <BrandLogo size="lg" />
+          </div>
+          <div className="hidden sm:block text-right">
             <p className="text-sm font-bold text-white">{branding.nomCommercial}</p>
             <p className="text-[11px] text-slate-500">Espace sécurisé</p>
           </div>
+        </div>
+
+        <div className="mt-6 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-5 py-5">
+          <p className="mb-3 text-center text-[11px] font-bold uppercase tracking-[0.22em] text-[#7DD3FC]">Maison du Web Numérique</p>
+          <AuthInspiration className="mx-auto max-w-xl text-base font-medium text-slate-200 sm:text-lg" />
         </div>
 
         <h1 className="mt-6 text-2xl font-black tracking-tight text-white">
           {mode === 'login' ? 'Connexion à votre espace' : 'Créer votre espace'}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
-          {mode === 'login'
-            ? 'Accédez à vos simulations, prospects et devis.'
-            : 'Quelques informations suffisent pour démarrer.'}
+          {mode === 'login' ? 'Accédez à vos simulations, prospects et devis.' : 'Créez votre compte pour accéder à votre espace.'}
         </p>
 
-        <form
-          onSubmit={submit}
-          className="mt-6 flex flex-col gap-4 rounded-2xl border border-white/[0.08] bg-[#111520] p-5 shadow-[0_30px_80px_-30px_rgba(37,99,235,0.45)] sm:p-6"
-        >
-          <div className="flex gap-1 rounded-xl border border-white/[0.07] bg-black/20 p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setError(null);
-              }}
-              className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${
-                mode === 'login' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Connexion
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setError(null);
-              }}
-              className={`flex-1 rounded-lg px-4 py-2.5 text-sm font-bold transition ${
-                mode === 'signup' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Inscription
-            </button>
-          </div>
+        <div className="mt-6 flex rounded-xl border border-white/10 bg-white/[0.03] p-1">
+          <button type="button" onClick={() => setMode('login')} className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'login' ? 'bg-[#2563EB] text-white' : 'text-slate-400 hover:text-white'}`}>Connexion</button>
+          <button type="button" onClick={() => setMode('signup')} className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'signup' ? 'bg-[#2563EB] text-white' : 'text-slate-400 hover:text-white'}`}>Inscription</button>
+        </div>
 
-          <button
-            type="button"
-            onClick={continueWithGoogle}
-            disabled={googleLoading || loading}
-            className="inline-flex w-full items-center justify-center gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5"><path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.2-.9 2.2-1.9 2.9l3.1 2.4c1.8-1.7 2.8-4.1 2.8-7 0-.7-.1-1.4-.2-2H12z"/><path fill="#34A853" d="M12 22c2.6 0 4.8-.9 6.4-2.4l-3.1-2.4c-.9.6-2 .9-3.3.9-2.5 0-4.6-1.7-5.4-4H3.4v2.5C5 19.8 8.2 22 12 22z"/><path fill="#4A90E2" d="M6.6 14.1c-.2-.6-.3-1.3-.3-2.1s.1-1.5.3-2.1V7.4H3.4C2.8 8.8 2.5 10.3 2.5 12s.3 3.2.9 4.6l3.2-2.5z"/><path fill="#FBBC05" d="M12 5.9c1.4 0 2.7.5 3.7 1.4l2.8-2.8C16.8 2.9 14.6 2 12 2 8.2 2 5 4.2 3.4 7.4l3.2 2.5c.8-2.3 2.9-4 5.4-4z"/></svg>
-            {googleLoading ? 'Redirection vers Google…' : 'Continuer avec Google'}
-          </button>
-
-          <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-            <span className="h-px flex-1 bg-white/10" />
-            <span>ou</span>
-            <span className="h-px flex-1 bg-white/10" />
-          </div>
-
+        <form onSubmit={submit} className="mt-5 space-y-4">
           {mode === 'signup' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-300" htmlFor="login-prenom">
-                  Prénom
-                </label>
-                <input
-                  id="login-prenom"
-                  value={prenom}
-                  onChange={(e) => setPrenom(e.target.value)}
-                  className={inputCls}
-                  autoComplete="given-name"
-                  required
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-300" htmlFor="login-nom">
-                  Nom
-                </label>
-                <input
-                  id="login-nom"
-                  value={nom}
-                  onChange={(e) => setNom(e.target.value)}
-                  className={inputCls}
-                  autoComplete="family-name"
-                  required
-                />
-              </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-400">Prénom</span>
+                <input className={inputCls} value={prenom} onChange={(e) => setPrenom(e.target.value)} autoComplete="given-name" />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-400">Nom</span>
+                <input className={inputCls} value={nom} onChange={(e) => setNom(e.target.value)} autoComplete="family-name" />
+              </label>
             </div>
           )}
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-semibold text-slate-400">Email</span>
+            <input id="login-email" type="email" className={inputCls} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="vous@entreprise.fr" autoComplete="email" required />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-semibold text-slate-400">Mot de passe</span>
+            <input id="login-password" type="password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required />
+          </label>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-300" htmlFor="login-email">
-              Email
-            </label>
-            <input
-              id="login-email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={inputCls}
-              placeholder="vous@entreprise.fr"
-              autoComplete="email"
-              required
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-300" htmlFor="login-password">
-              Mot de passe
-            </label>
-            <input
-              id="login-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={inputCls}
-              placeholder="••••••••"
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              required
-            />
-          </div>
+          {error && <p className="rounded-xl border border-red-400/20 bg-red-500/10 px-3 py-2 text-sm text-red-200">{error}</p>}
 
-          {error && (
-            <p className="rounded-xl border border-red-400/20 bg-red-500/10 p-3 text-sm font-semibold text-red-300">
-              {error}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F59E0B] to-[#D4AF37] px-6 py-3.5 text-sm font-bold text-[#0A0B0F] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-          >
+          <button type="submit" disabled={loading || googleLoading} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 py-3.5 text-sm font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60">
+            <LockKeyhole className="h-4 w-4" aria-hidden />
             {loading ? 'Connexion…' : mode === 'login' ? 'Se connecter' : 'Créer mon compte'}
-            {!loading && <ArrowRight className="h-4 w-4" aria-hidden />}
           </button>
-
-          <div className="flex items-start gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-[11px] leading-relaxed text-slate-500">
-            <LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <p>
-              Accès sécurisé. Pour un fonctionnement 100 % réel, configurez Supabase Auth et désactivez les accès locaux de développement.
-            </p>
-          </div>
         </form>
+
+        <div className="mt-4 flex items-center gap-3">
+          <div className="h-px flex-1 bg-white/10" />
+          <span className="text-xs text-slate-500">OU</span>
+          <div className="h-px flex-1 bg-white/10" />
+        </div>
+
+        <button type="button" onClick={() => void continueWithGoogle()} disabled={loading || googleLoading} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-white/[0.06] disabled:opacity-60">
+          Continuer avec Google
+          <ArrowRight className="h-4 w-4" aria-hidden />
+        </button>
+
+        <p className="mt-5 text-center text-xs text-slate-500">Connexion sécurisée à votre espace professionnel.</p>
       </div>
     </div>
   );

@@ -14,7 +14,7 @@ export default function PrivacyPolicy() {
           <p><strong className="text-white">Base légale :</strong> consentement et exécution contractuelle.</p>
           <p><strong className="text-white">Durée de conservation :</strong> données clients conservées pendant la durée de la relation commerciale + 3 ans.</p>
           <p><strong className="text-white">Droits :</strong> accès, rectification, effacement (droit à l’oubli), portabilité, opposition. Exercice via <a href={`mailto:${branding.email}`} className="text-[#7DD3FC] hover:underline">{branding.email}</a>.</p>
-          <p><strong className="text-white">Sous-traitants :</strong> hébergement (Vercel), base de données (Supabase). Transferts hors UE encadrés par clauses contractuelles types.</p>
+          <p><strong className="text-white">Sous-traitants :</strong> hébergement du site (Vercel) et stockage des données (PocketBase). Les transferts et lieux d’hébergement dépendent de la configuration retenue.</p>
           <p><strong className="text-white">Cookies :</strong> cookies techniques nécessaires au fonctionnement. Cookies analytiques soumis à consentement.</p>
         </div>
       </div>

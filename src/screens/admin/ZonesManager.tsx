@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import { fetchZones, persistZone, deleteZone, type Zone } from '../../lib/admin';
+import { genId } from '../../lib/storage';
 import { Button, Card, EmptyState, fieldClass } from '../../components/ui';
 
 export default function ZonesManager() {
@@ -16,7 +17,7 @@ export default function ZonesManager() {
     if (!form.nom.trim()) return;
     const z: Zone = editing
       ? { ...editing, ...form }
-      : { id: 'zone_' + Math.random().toString(36).slice(2, 10), ...form, createdAt: Date.now() };
+      : { id: genId(), ...form, createdAt: Date.now() };
     persistZone(z);
     reload();
     startNew();

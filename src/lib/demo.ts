@@ -7,7 +7,7 @@ export function seedDemoData(): void {
     { id: 'demo_p1', nom: 'Bernard', prenom: 'Claire', telephone: '06 10 20 30 40', commune: 'Toulon', statut: 'simulation-effectuee', createdAt: Date.now() - 86400000 * 3 },
     { id: 'demo_p2', nom: 'Martin', prenom: 'Jean', telephone: '06 20 30 40 50', commune: 'Hyères', statut: 'rendez-vous', createdAt: Date.now() - 86400000 * 5 },
     { id: 'demo_p3', nom: 'Dubois', prenom: 'Marie', telephone: '06 30 40 50 60', commune: 'Fréjus', statut: 'devis-envoye', createdAt: Date.now() - 86400000 * 7 },
-    { id: 'demo_p4', nom: 'Petit', prenom: 'Luc', telephone: '06 40 50 60 70', commune: 'Draguignan', statut: 'signe', createdAt: Date.now() - 86400000 * 10, simulationId: 'demo_s1' },
+    { id: 'demo_p4', nom: 'Petit', prenom: 'Luc', telephone: '06 40 50 60 70', commune: 'Draguignan', statut: 'gagne', createdAt: Date.now() - 86400000 * 10, simulationId: 'demo_s1' },
     { id: 'demo_p5', nom: 'Moreau', prenom: 'Sophie', telephone: '06 50 60 70 80', commune: 'Aix-en-Provence', statut: 'nouveau', createdAt: Date.now() - 86400000 * 1 },
     { id: 'demo_p6', nom: 'Leroy', prenom: 'Pierre', telephone: '06 60 70 80 90', commune: 'Marseille', statut: 'perdu', createdAt: Date.now() - 86400000 * 14 },
   ];

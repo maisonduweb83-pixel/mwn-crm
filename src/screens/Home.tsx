@@ -1,17 +1,39 @@
-import { ArrowUpRight, BarChart3, FileText, Home as HomeIcon, LogOut, Sparkles, Users } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, BadgeEuro, BarChart3, CalendarClock, FileText, Home as HomeIcon, LogOut, MapPin, Sparkles, Users } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { useAuth } from '../state/AuthContext';
 import { useBranding } from '../state/BrandingContext';
-import { Badge, Card, PageHeader, StatCard } from '../components/ui';
+import { Badge, PageHeader, StatCard } from '../components/ui';
+import { getActiveAppointments, getValidatedSales } from '../lib/commercialMetrics';
+import { subscribeAppointments } from '../lib/appointments';
+import { subscribeSales } from '../lib/sales';
+import type { Appointment, Sale } from '../types';
+
+const QUOTES = ["Reprenez le contrôle sur votre énergie, transformez votre habitat en levier d'avenir.","Chaque simulation éclaire un choix durable : moins de subi, plus de maîtrise.","La transition énergétique commence ici : claire, concrète et taillée pour durer.","Faites de votre énergie une force : des solutions fiables, des résultats visibles.","Anticipez demain dès aujourd'hui avec une étude claire au service de votre habitat.","Moins de dépenses invisibles, plus de valeur durable pour votre projet.","Donnez à votre habitat l'énergie de ses ambitions, avec clarté et précision.","Transformer chaque projet énergétique en décision sûre, rentable et pérenne.","Votre énergie mérite mieux qu'une estimation floue : place à la clarté.","Construisons ensemble un habitat plus performant, plus autonome et prêt pour l'avenir."];
 
 export default function Home() {
-  const { go, user, simulations, prospects, createSimulation } = useApp();
+  const { go, simulations, prospects, createSimulation } = useApp();
   const { signOut, user: authUser } = useAuth();
   const { branding } = useBranding();
+  const [quote] = useState(() => QUOTES[Math.floor(Math.random() * QUOTES.length)]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const cid = authUser?.companyId ?? authUser?.societeId;
+
+  useEffect(() => {
+    setSales([]);
+    setAppointments([]);
+    const unsubscribeSales = subscribeSales(setSales, cid);
+    const unsubscribeAppointments = subscribeAppointments(setAppointments, cid);
+    return () => {
+      unsubscribeSales();
+      unsubscribeAppointments();
+    };
+  }, [cid]);
 
   const enCours = simulations.filter((s) => s.statut === 'en-cours').length;
-  const prospectsActifs = prospects.filter((p) => p.statut !== 'signe' && p.statut !== 'perdu').length;
-  const ventes = prospects.filter((p) => p.statut === 'signe').length;
+  const ventesValidees = getValidatedSales(sales).length;
+  const rdvAvenir = getActiveAppointments(appointments).length;
 
   const start = () => {
     const sim = createSimulation();
@@ -36,12 +58,12 @@ export default function Home() {
       onClick: () => go({ name: 'simulations' }),
     },
     {
-      id: 'prospects',
-      title: 'Mes prospects',
-      sub: prospectsActifs > 0 ? `${prospectsActifs} prospect${prospectsActifs > 1 ? 's' : ''} à suivre` : 'Suivre mes clients',
-      icon: Users,
+      id: 'rdv',
+      title: 'Mes rendez-vous',
+      sub: rdvAvenir > 0 ? `${rdvAvenir} rendez-vous à suivre` : 'Planifier et suivre mes RDV',
+      icon: CalendarClock,
       primary: false,
-      onClick: () => go({ name: 'prospects' }),
+      onClick: () => go({ name: 'en-cours' }),
     },
     {
       id: 'activity',
@@ -51,6 +73,30 @@ export default function Home() {
       primary: false,
       onClick: () => go({ name: 'activity' }),
     },
+    {
+      id: 'prospection',
+      title: 'Prospection terrain',
+      sub: 'Porte-à-porte, statuts, photo & GPS',
+      icon: MapPin,
+      primary: false,
+      onClick: () => go({ name: 'prospection' }),
+    },
+    {
+      id: 'prospects',
+      title: 'Mes prospects',
+      sub: `${prospects.length} contact${prospects.length > 1 ? 's' : ''} CRM`,
+      icon: Users,
+      primary: false,
+      onClick: () => go({ name: 'prospects' }),
+    },
+    {
+      id: 'ventes',
+      title: 'Mes ventes',
+      sub: 'Ventes validées et encaissements',
+      icon: BadgeEuro,
+      primary: false,
+      onClick: () => go({ name: 'ventes' }),
+    },
   ];
 
   return (
@@ -58,11 +104,12 @@ export default function Home() {
       <PageHeader
         eyebrow={branding.nomCommercial}
         title="Espace commercial"
-        subtitle={`Bonjour ${user.prenom} ${user.nom} — retrouvez vos dossiers, vos prospects et vos résultats.`}
+        subtitle={`« ${quote} »`}
         icon={Sparkles}
+        logoUrl={branding.logoUrl && branding.logoPosition !== 'none' ? branding.logoUrl : undefined}
         actions={
           <Badge tone="gold">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8]" />
             Session active
           </Badge>
         }
@@ -72,20 +119,17 @@ export default function Home() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <StatCard label="Simulations" value={simulations.length} icon={FileText} tone="blue" />
           <StatCard label="En cours" value={enCours} icon={Sparkles} tone="gold" />
-          <StatCard label="Prospects" value={prospects.length} icon={Users} tone="green" />
-          <StatCard label="Ventes" value={ventes} icon={BarChart3} tone="amber" />
+          <StatCard label="Ventes validées" value={ventesValidees} icon={BarChart3} tone="green" />
+          <StatCard label="Rendez-vous" value={rdvAvenir} icon={CalendarClock} tone="amber" />
         </div>
 
-        <Card className="mt-4 p-6">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-xl font-black tracking-tight text-white">Que souhaitez-vous faire ?</h2>
-              <p className="mt-1 text-sm text-slate-400">Tout est simple. Un seul bouton suffit.</p>
-            </div>
-            <Badge tone="blue">4 actions</Badge>
+        <div className="mt-6">
+          <div className="text-center mb-6">
+            <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">Que souhaitez-vous faire ?</h2>
+            <p className="mt-2 text-sm text-slate-400">Accédez directement à vos actions principales.</p>
           </div>
 
-          <div className="mdwn-stagger mt-6 grid gap-3 sm:grid-cols-2">
+          <div className="mdwn-stagger grid gap-4 sm:grid-cols-2">
             {cases.map((c) => {
               const Icon = c.icon;
               return (
@@ -93,30 +137,30 @@ export default function Home() {
                   key={c.id}
                   type="button"
                   onClick={c.onClick}
-                  className={`group relative flex w-full items-center gap-4 overflow-hidden rounded-2xl border p-4 text-left transition duration-200 active:scale-[0.99] ${
+                  className={`group relative flex min-h-[148px] w-full flex-col items-start justify-between overflow-hidden rounded-3xl border p-6 text-left transition duration-200 hover:-translate-y-0.5 active:scale-[0.99] ${
                     c.primary
-                      ? 'border-[#D4AF37]/40 bg-gradient-to-br from-[#F59E0B]/20 via-[#D4AF37]/10 to-transparent text-white hover:border-[#D4AF37]/70'
-                      : 'border-white/10 bg-white/[0.03] text-white hover:border-white/25 hover:bg-white/[0.06]'
+                      ? 'border-[#00E5FF]/45 bg-gradient-to-br from-[#38BDF8]/20 via-[#00E5FF]/10 to-transparent text-white shadow-[0_20px_60px_rgba(0,229,255,0.12)] hover:border-[#00E5FF]/70'
+                      : 'border-white/10 bg-white/[0.03] text-white hover:border-[#00E5FF]/25 hover:bg-white/[0.06]'
                   }`}
                 >
                   <span
-                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
+                    className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${
                       c.primary
-                        ? 'bg-gradient-to-br from-[#F59E0B] to-[#D4AF37] text-[#0A0B0F]'
+                        ? 'bg-gradient-to-br from-[#38BDF8] to-[#00E5FF] text-[#0A0B0F]'
                         : 'border border-[#38BDF8]/20 bg-[#2563EB]/10 text-[#7DD3FC]'
                     }`}
                   >
-                    <Icon className="h-6 w-6" aria-hidden />
+                    <Icon className="h-7 w-7" aria-hidden />
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-base font-bold leading-tight">{c.title}</span>
-                    <span className={`mt-1 block text-xs ${c.primary ? 'text-[#F0D98A]' : 'text-slate-400'}`}>
+                  <div className="mt-4 min-w-0">
+                    <span className="block text-xl font-black leading-tight">{c.title}</span>
+                    <span className={`mt-2 block text-sm ${c.primary ? 'text-[#7DD3FC]' : 'text-slate-400'}`}>
                       {c.sub}
                     </span>
-                  </span>
+                  </div>
                   <ArrowUpRight
-                    className={`h-4 w-4 shrink-0 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 ${
-                      c.primary ? 'text-[#F0D98A]' : 'text-slate-500'
+                    className={`absolute right-5 top-5 h-5 w-5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 ${
+                      c.primary ? 'text-[#7DD3FC]' : 'text-slate-500'
                     }`}
                     aria-hidden
                   />
@@ -124,7 +168,7 @@ export default function Home() {
               );
             })}
           </div>
-        </Card>
+        </div>
 
         <p className="mt-4 text-center text-xs text-slate-500">
           Les simulations sont indicatives et doivent être validées par une étude technique avant tout engagement.
@@ -133,14 +177,14 @@ export default function Home() {
 
       <footer className="mx-auto mt-10 max-w-3xl px-5 text-center text-xs text-slate-500">
         <p className="font-semibold text-slate-400">
-          {branding.nomCommercial} · Plateforme énergie
+          Maison du Web Numérique : votre ambition, notre solution
         </p>
         <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
           {authUser?.role === 'admin' && (
             <button
               type="button"
               onClick={() => { window.location.hash = '#/direction'; }}
-              className="font-bold text-[#F0D98A] transition hover:text-white"
+              className="font-bold text-[#7DD3FC] transition hover:text-white"
             >
               Espace direction
             </button>

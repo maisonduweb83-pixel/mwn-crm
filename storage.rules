@@ -1,0 +1,19 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function isCompanyMember(companyId) {
+      return signedIn() && firestore.exists(/databases/(default)/documents/memberships/$(companyId + "_" + uid()));
+    }
+
+    // Chemins attendus: company/<companyId>/proposals/... ou company/<companyId>/invoices/...
+    match /company/{companyId}/{allPaths=**} {
+      allow read, write: if isCompanyMember(companyId);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

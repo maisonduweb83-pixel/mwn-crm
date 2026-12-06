@@ -6,8 +6,9 @@ export const SEAT_MIN = 1;
 export const SEAT_MAX = 500;
 
 export const NAV_ITEMS = [
-  { label: 'Plateforme', id: 'plateforme' },
-  { label: 'Personnalisation', id: 'personnalisation' },
+  { label: 'Secteurs', id: 'secteurs' },
+  { label: 'Simulation', id: 'simulation' },
+  { label: 'Démo', id: 'demo' },
   { label: 'Pilotage', id: 'pilotage' },
   { label: 'Tarifs', id: 'tarifs' },
   { label: 'FAQ', id: 'faq' },

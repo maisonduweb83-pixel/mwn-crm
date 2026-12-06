@@ -104,3 +104,30 @@ export function aidesTotalesIndicatives(): number {
 // Back-compat: expose AIDES array
 export const AIDES: AideIndicative[] = fetchAides();
 export const AIDES_LEGACY = AIDES;
+
+
+export interface AidesContext {
+  souhaiteAidesEtat?: boolean;
+  revenuFiscalReference?: number;
+  proprietaire?: boolean;
+  residencePrincipale?: boolean;
+  ancienneteLogement?: number;
+}
+
+export function calculerAidesPossibles(ctx: AidesContext): { total: number; aides: Array<{ id: string; libelle: string; montant: number; eligibilite: Eligibilite; conditions: string }> } {
+  if (ctx.souhaiteAidesEtat === false) return { total: 0, aides: [] };
+  const list = fetchAidesActives();
+  const annee = ctx.ancienneteLogement ?? 20;
+  const base: ContexteAide = {
+    proprietaire: ctx.proprietaire ?? true,
+    residencePrincipale: ctx.residencePrincipale ?? true,
+    ancienneteLogement: annee,
+    rfr: ctx.revenuFiscalReference,
+  };
+  const aides = list.map((a) => {
+    const elig = calculerEligibilite(a, base);
+    const montant = elig === 'non-eligible' ? 0 : a.montant;
+    return { id: a.id, libelle: a.libelle, montant, eligibilite: elig, conditions: a.conditions };
+  });
+  return { total: aides.reduce((acc, a) => acc + a.montant, 0), aides };
+}

@@ -1,17 +1,17 @@
-# Mise en production — Maison du Web Numérique
+﻿# Mise en production â€” Maison du Web NumÃ©rique
 
-Procédure et checklist de mise en production du MVP.
+ProcÃ©dure et checklist de mise en production du MVP.
 
-## 1. Prérequis
+## 1. PrÃ©requis
 
-- Node.js 18 ou supérieur.
-- Projet Supabase opérationnel (schéma : `supabase/schema.sql`, RLS : `supabase/rls.sql`).
+- Node.js 18 ou supÃ©rieur.
+- Projet Firebase opÃ©rationnel (schÃ©ma : `firebase/schema.sql`, Firestore Rules : `firebase/rls.sql`).
 
-## 2. Vérifications avant le build
+## 2. VÃ©rifications avant le build
 
 ```bash
 npm test        # 10 tests unitaires moteur
-npm run build   # build de production → dist/
+npm run build   # build de production â†’ dist/
 npm run preview # http://localhost:4173
 ```
 
@@ -19,14 +19,14 @@ npm run preview # http://localhost:4173
 
 | Variable | Description |
 |---|---|
-| `VITE_SUPABASE_URL` | URL du projet Supabase (ex. `https://xxxxxxx.supabase.co`) |
-| `VITE_SUPABASE_ANON_KEY` | Clé anon du projet Supabase |
+| `VITE_FIREBASE_*` | Configuration Firebase web (voir `.env.production.example`) |
+| `VITE_FIREBASE_API_KEY` | ClÃ© anon du projet Firebase |
 
-En production, renseigner via le dashboard de l'hébergeur (Vercel/Netlify) ou via un fichier `.env.production` (git-ignoré).
+En production, renseigner via le dashboard de l'hÃ©bergeur (Vercel/Netlify) ou via un fichier `.env.production` (git-ignorÃ©).
 
-## 4. Déploiement
+## 4. DÃ©ploiement
 
-### Vercel (recommandé)
+### Vercel (recommandÃ©)
 
 - Framework preset : **Vite**
 - Build command : `npm run build`
@@ -35,88 +35,89 @@ En production, renseigner via le dashboard de l'hébergeur (Vercel/Netlify) ou v
 
 ```bash
 npm i -g vercel
-vercel        # déploiement preview
-vercel --prod # déploiement production
+vercel        # dÃ©ploiement preview
+vercel --prod # dÃ©ploiement production
 ```
 
 ### Domaine
 
-- Domaine commercial (ex. `maisonduweb.fr`) → ajouter dans les paramètres du projet Vercel.
-- HTTPS activé automatiquement (Let's Encrypt).
-- Mettre à jour l'URL Supabase si nécessaire (auth, redirect).
+- Domaine commercial (ex. `maisonduweb.fr`) â†’ ajouter dans les paramÃ¨tres du projet Vercel.
+- HTTPS activÃ© automatiquement (Let's Encrypt).
+- Mettre Ã  jour l'URL Firebase si nÃ©cessaire (auth, redirect).
 
-### Alternative Netlify / auto-hébergement
+### Alternative Netlify / auto-hÃ©bergement
 
 - Publish directory : `dist`
-- Redirect : tout chemin → `/index.html` (SPA)
+- Redirect : tout chemin â†’ `/index.html` (SPA)
 - Header pour `/sw.js` : `Cache-Control: no-cache, no-store, must-revalidate`
 
 ## 5. PWA et HTTPS
 
-- Le service worker (`public/sw.js`) nécessite un contexte sécurisé (HTTPS) et une portée valide.
+- Le service worker (`public/sw.js`) nÃ©cessite un contexte sÃ©curisÃ© (HTTPS) et une portÃ©e valide.
 - Sur un domaine HTTPS (et non en `localhost`) le service worker s'active.
-- Cache invalidé via le nommage du cache (`mdwn-v3`).
+- Cache invalidÃ© via le nommage du cache (`mdwn-v3`).
 
-## 6. Backend Supabase (production)
+## 6. Backend Firebase (production)
 
-### Étapes de connexion réelle
+### Ã‰tapes de connexion rÃ©elle
 
-1. Créer le projet Supabase (région Europe).
-2. SQL Editor → exécuter dans l'ordre :
-   - `supabase/schema.sql`
-   - `supabase/rls.sql`
-   - (optionnel démo) `supabase/seed.sql`
-3. Renseigner `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` (`.env.production` ou dashboard hébergeur).
-4. Rebuild + redéployer : `npm run build`.
-5. Vérifier dans l'espace direction (`#/direction`) → carte « Connexion backend » → « Tester la connexion ».
+1. CrÃ©er le projet Firebase (rÃ©gion Europe).
+2. SQL Editor â†’ exÃ©cuter dans l'ordre :
+   - `firebase/schema.sql`
+   - `firebase/rls.sql`
+   - (optionnel dÃ©mo) `firebase/seed.sql`
+3. Renseigner les variables `VITE_FIREBASE_*` (`.env.production` ou dashboard hÃ©bergeur).
+4. Rebuild + redÃ©ployer : `npm run build`.
+5. VÃ©rifier dans l'espace direction (`#/direction`) â†’ carte Â« Connexion backend Â» â†’ Â« Tester la connexion Â».
 
 ### Notes importantes
 
 - `societe_id` / `commercial_id` sont **nullable** pour le MVP mono-tenant.
-- Les politiques RLS sont **strictes** : en production multi-tenant, brancher Supabase Auth (email/mot de passe) pour que `auth.jwt()` soit peuplé.
-- En mode démo mono-utilisateur sans auth, désactiver temporairement la RLS : `alter table simulations disable row level security;` (dev uniquement).
-- La clé `anon` est exposée côté client — attendu, les données restent protégées par RLS.
-- Le health check est implémenté dans `src/lib/supabase.ts` (`testSupabaseConnection`).
+- Les politiques Firestore Rules sont **strictes** : en production multi-tenant, brancher Firebase Auth (email/mot de passe) pour que `auth.jwt()` soit peuplÃ©.
+- En mode dÃ©mo mono-utilisateur sans auth, dÃ©sactiver temporairement la Firestore Rules : `alter table simulations disable row level security;` (dev uniquement).
+- La clÃ© `anon` est exposÃ©e cÃ´tÃ© client â€” attendu, les donnÃ©es restent protÃ©gÃ©es par Firestore Rules.
+- Le health check est implÃ©mentÃ© dans `src/lib/firebase.ts` (`testFirebaseConnection`).
 
-## 7. Monitoring et observabilité
+## 7. Monitoring et observabilitÃ©
 
-### Configuration Sentry (optionnel mais recommandé)
+### Configuration Sentry (optionnel mais recommandÃ©)
 
-1. Créer un projet Sentry (React).
-2. Renseigner `VITE_SENTRY_DSN` (`.env.production` ou dashboard hébergeur).
-3. Rebuild + redéployer. L'initialisation est conditionnelle (`src/lib/monitoring.ts`).
+1. CrÃ©er un projet Sentry (React).
+2. Renseigner `VITE_SENTRY_DSN` (`.env.production` ou dashboard hÃ©bergeur).
+3. Rebuild + redÃ©ployer. L'initialisation est conditionnelle (`src/lib/monitoring.ts`).
 
 ### Composant ErrorBoundary
 
-- `src/components/ErrorBoundary.tsx` capture les erreurs React et les remonte à Sentry (si configuré) ou à la console.
-- Affiche un écran de repli simple avec bouton « Recharger ».
+- `src/components/ErrorBoundary.tsx` capture les erreurs React et les remonte Ã  Sentry (si configurÃ©) ou Ã  la console.
+- Affiche un Ã©cran de repli simple avec bouton Â« Recharger Â».
 
 ### Checklist go-live
 
 - [ ] `npm test` (15) + `npm run test:e2e` (2) verts.
 - [ ] `npm run build` vert.
-- [ ] Variables env prod renseignées (Supabase + Sentry).
-- [ ] Schéma Supabase appliqué (+ RLS).
+- [ ] Variables env prod renseignÃ©es (Firebase + Sentry).
+- [ ] SchÃ©ma Firebase appliquÃ© (+ Firestore Rules).
 - [ ] Domaine + HTTPS actifs.
 - [ ] Service worker actif sur le domaine prod.
 - [ ] Test hors connexion (mode avion) puis reconnexion + sync.
 - [ ] Test du parcours complet sur le domaine prod.
-- [ ] Vérifier l'absence d'erreurs dans Sentry après 24 h.
+- [ ] VÃ©rifier l'absence d'erreurs dans Sentry aprÃ¨s 24 h.
 
 ### Post-lancement
 
-- [ ] Tester le mode hors connexion (avion) → données locales persistées.
-- [ ] Reconnexion → synchronisation automatique (`src/lib/sync.ts`).
+- [ ] Tester le mode hors connexion (avion) â†’ donnÃ©es locales persistÃ©es.
+- [ ] Reconnexion â†’ synchronisation automatique (`src/lib/sync.ts`).
 - [ ] Backup localStorage (export) avant le go-live.
 - [ ] Validation finale du parcours complet (Module J' : tests E2E).
 
-## 9. Fichiers clés
+## 9. Fichiers clÃ©s
 
-| Rôle | Fichier |
+| RÃ´le | Fichier |
 |---|---|
 | Build | `npm run build` |
 | Service worker | `public/sw.js` |
 | Manifest PWA | `public/manifest.webmanifest` |
-| Variables env | `.env.production` (git-ignoré), cf. `.env.example` / `.env.production.example` |
-| Déploiement | `vercel.json` |
-| Backend | `supabase/schema.sql`, `supabase/rls.sql` |
+| Variables env | `.env.production` (git-ignorÃ©), cf. `.env.example` / `.env.production.example` |
+| DÃ©ploiement | `vercel.json` |
+| Backend | `firebase/schema.sql`, `firebase/rls.sql` |
+

@@ -1,17 +1,22 @@
 import { useMemo, useState } from 'react';
 import { Phone, Plus, Search, Trash2, UserPlus, Users } from 'lucide-react';
 import { useApp } from '../state/AppContext';
-import { PROSPECT_STATUTS, PROSPECT_STATUT_LABELS, type Prospect, type ProspectStatut } from '../types';
+import { PROSPECT_STATUTS, PROSPECT_STATUT_LABELS, type Prospect, type ProspectStatut, type StatutVenteProspect } from '../types';
 import { genId } from '../lib/storage';
+import { geocodeAddress } from '../lib/geocode';
 import { Badge, Button, Card, EmptyState, Modal, PageHeader, fieldClass } from '../components/ui';
 
 const STATUT_TONE: Record<ProspectStatut, 'neutral' | 'blue' | 'gold' | 'green' | 'red' | 'amber'> = {
   nouveau: 'neutral',
+  'a-contacter': 'amber',
+  contacte: 'blue',
+  qualifie: 'blue',
   'simulation-effectuee': 'blue',
   'a-rappeler': 'amber',
   'rendez-vous': 'blue',
   'devis-envoye': 'gold',
   negociation: 'gold',
+  gagne: 'green',
   signe: 'green',
   perdu: 'red',
 };
@@ -22,7 +27,7 @@ export default function Prospects() {
   const [query, setQuery] = useState('');
   const [filtre, setFiltre] = useState<ProspectStatut | 'tous'>('tous');
   const [aSupprimer, setASupprimer] = useState<Prospect | null>(null);
-  const [form, setForm] = useState({ nom: '', prenom: '', telephone: '', commune: '' });
+  const [form, setForm] = useState({ nom: '', prenom: '', telephone: '', email: '', adresse: '', codePostal: '', commune: '' });
   const [erreur, setErreur] = useState<string | null>(null);
 
   const sorted = [...prospects].sort((a, b) => b.createdAt - a.createdAt);
@@ -36,12 +41,12 @@ export default function Prospects() {
     });
   }, [sorted, query, filtre]);
 
-  const actifs = prospects.filter((p) => p.statut !== 'signe' && p.statut !== 'perdu').length;
-  const signes = prospects.filter((p) => p.statut === 'signe').length;
+  const actifs = prospects.filter((p) => p.statut !== 'signe' && p.statut !== 'gagne' && p.statut !== 'perdu').length;
+  const signes = prospects.filter((p) => p.statut === 'signe' || p.statut === 'gagne').length;
 
   const fermer = () => {
     setNouveau(false);
-    setForm({ nom: '', prenom: '', telephone: '', commune: '' });
+    setForm({ nom: '', prenom: '', telephone: '', email: '', adresse: '', codePostal: '', commune: '' });
     setErreur(null);
   };
 
@@ -50,21 +55,53 @@ export default function Prospects() {
       setErreur('Renseignez au moins un nom ou un prénom.');
       return;
     }
+    const phoneNorm = form.telephone.replace(/\D/g, '');
+    if (phoneNorm && prospects.some((p) => (p.telephone || '').replace(/\D/g, '') === phoneNorm)) {
+      if (!confirm('Un prospect avec ce numéro existe déjà. Créer quand même ?')) return;
+    }
+    const fullAddr = [form.adresse.trim(), form.codePostal.trim(), form.commune.trim()].filter(Boolean).join(', ');
     const p: Prospect = {
       id: genId(),
       nom: form.nom.trim(),
       prenom: form.prenom.trim(),
       telephone: form.telephone.trim(),
+      email: form.email.trim() || undefined,
+      adresse: form.adresse.trim() || undefined,
+      codePostal: form.codePostal.trim() || undefined,
+      ville: form.commune.trim() || undefined,
       commune: form.commune.trim(),
+      lat: null,
+      lng: null,
+      locationStatus: fullAddr ? 'pending' : 'unavailable',
       statut: 'nouveau',
       createdAt: Date.now(),
     };
     saveProspect(p);
+    if (fullAddr) {
+      void geocodeAddress(fullAddr).then((geo) => {
+        if (geo) updateProspect(p.id, { lat: geo.lat, lng: geo.lng, locationStatus: 'ok' });
+        else updateProspect(p.id, { locationStatus: 'unavailable' });
+      });
+    }
     fermer();
   };
 
   const lancerSimulation = (p: Prospect) => {
-    const sim = createSimulation();
+    const sim = createSimulation({
+      prospectId: p.id,
+      lat: p.lat,
+      lng: p.lng,
+      locationStatus: p.locationStatus,
+      client: {
+        nom: p.nom || '',
+        prenom: p.prenom || '',
+        telephone: p.telephone || '',
+        email: p.email || undefined,
+        adresse: p.adresse || '',
+        codePostal: p.codePostal || '',
+        ville: p.ville || p.commune || '',
+      },
+    });
     updateProspect(p.id, { simulationId: sim.id });
     go({ name: 'wizard', simId: sim.id });
   };
@@ -160,6 +197,36 @@ export default function Prospects() {
                   </div>
                 </div>
 
+                <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Suivi vente (après bon pour accord)</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {([
+                      ['acceptee','Accepté','bg-emerald-500/15 text-emerald-300 border-emerald-500/30'],
+                      ['refusee','Refusé','bg-red-500/15 text-red-300 border-red-500/30'],
+                      ['en-attente','En attente','bg-sky-500/15 text-sky-300 border-sky-500/30'],
+                      ['a-recontacter','À recontacter','bg-sky-500/15 text-sky-300 border-sky-500/30'],
+                    ] as const).map(([val,label,cls]) => (
+                      <button key={val} type="button" onClick={() => {
+                        const patch: Partial<Prospect> = { statutVente: val as StatutVenteProspect };
+                        if (val === 'acceptee') patch.statut = 'gagne';
+                        if (val === 'refusee') patch.statut = 'perdu';
+                        if (val === 'a-recontacter') patch.statut = 'a-rappeler';
+                        if (val !== 'a-recontacter') patch.dateRappelVente = undefined;
+                        updateProspect(p.id, patch);
+                      }} className={`rounded-lg border px-3 py-2 text-xs font-bold transition ${p.statutVente===val ? cls : 'border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {p.statutVente === 'a-recontacter' && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <label className="text-[11px] text-slate-400">Date de rappel :</label>
+                      <input type="date" value={p.dateRappelVente ?? ''} onChange={(e) => updateProspect(p.id, { dateRappelVente: e.target.value || undefined })} className="mdwn-input px-3 py-1.5 text-xs w-auto" aria-label="Date de rappel" />
+                      {p.dateRappelVente && <span className="text-[11px] text-sky-300">Rappel prévu le {new Date(p.dateRappelVente).toLocaleDateString('fr-FR')}</span>}
+                    </div>
+                  )}
+                </div>
+
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Button icon={Plus} onClick={() => lancerSimulation(p)} className="flex-1">
                     Nouvelle simulation
@@ -179,7 +246,7 @@ export default function Prospects() {
         )}
 
         <p className="mt-5 text-center text-xs text-slate-500">
-          {filtered.length} contact{filtered.length > 1 ? 's' : ''} affiché{filtered.length > 1 ? 's' : ''} · Données stockées localement en mode démo.
+          {filtered.length} contact{filtered.length > 1 ? 's' : ''} affiché{filtered.length > 1 ? 's' : ''} · Synchronisé avec votre organisation.
         </p>
       </main>
 
@@ -211,9 +278,23 @@ export default function Prospects() {
             <input value={form.telephone} onChange={(e) => setForm({ ...form, telephone: e.target.value })} placeholder="06 12 34 56 78" className={fieldClass} inputMode="tel" />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-xs font-semibold text-slate-300">Commune</span>
-            <input value={form.commune} onChange={(e) => setForm({ ...form, commune: e.target.value })} placeholder="Toulon" className={fieldClass} />
+            <span className="mb-1.5 block text-xs font-semibold text-slate-300">Email (optionnel)</span>
+            <input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="client@mail.com" className={fieldClass} type="email" />
           </label>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-semibold text-slate-300">Adresse (optionnel)</span>
+            <input value={form.adresse} onChange={(e) => setForm({ ...form, adresse: e.target.value })} placeholder="12 rue des Lilas" className={fieldClass} />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold text-slate-300">Code postal</span>
+              <input value={form.codePostal} onChange={(e) => setForm({ ...form, codePostal: e.target.value })} placeholder="83000" className={fieldClass} />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold text-slate-300">Commune / Ville</span>
+              <input value={form.commune} onChange={(e) => setForm({ ...form, commune: e.target.value })} placeholder="Toulon" className={fieldClass} />
+            </label>
+          </div>
           {erreur && <p className="rounded-lg border border-red-400/20 bg-red-500/10 p-2.5 text-xs font-semibold text-red-300">{erreur}</p>}
         </div>
       </Modal>

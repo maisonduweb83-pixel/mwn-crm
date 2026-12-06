@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Precision Effort Slider</title>
+  <style>
+    :root {
+      --bg: #0a0b0d;
+      --panel: #101216;
+      --panel-2: #151922;
+      --line: rgba(255,255,255,0.08);
+      --line-strong: rgba(255,255,255,0.18);
+      --text: #eef2f7;
+      --muted: rgba(238,242,247,0.55);
+      --dim: rgba(238,242,247,0.28);
+      --accent: #d8dee7;
+      --hot: #ffffff;
+      --warn: #ff5a3d;
+      --glow: rgba(255,255,255,0.12);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    .viewport {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse at 50% 30%, rgba(255,255,255,0.04), transparent 55%),
+        linear-gradient(180deg, #050607, #000);
+    }
+    .stage-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      max-width: 100%;
+      max-height: 100%;
+    }
+    .stage {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1280px;
+      height: 800px;
+      border-radius: 0px;
+      overflow: hidden;
+      transform-origin: top left;
+      background:
+        radial-gradient(120% 90% at 50% 0%, rgba(255,255,255,0.06), transparent 50%),
+        radial-gradient(90% 70% at 50% 100%, rgba(255,90,61,0.05), transparent 55%),
+        linear-gradient(180deg, #11141a 0%, #0b0d11 45%, #090a0d 100%);
+      color: var(--text);
+      box-shadow: 0 30px 100px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.05);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .stage::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      mask-image: radial-gradient(ellipse at center, black 35%, transparent 80%);
+      opacity: 0.35;
+      pointer-events: none;
+    }
+    .stage::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.35) 100%);
+      pointer-events: none;
+    }
+    .grain {
+      position: absolute;
+      inset: 0;
+      opacity: 0.06;
+      mix-blend-mode: overlay;
+      background-image: radial-gradient(rgba(255,255,255,0.9) 0.5px, transparent 0.5px);
+      background-size: 3px 3px;
+      pointer-events: none;
+    }
+    .header {
+      position: absolute;
+      top: 56px;
+      left: 72px;
+      right: 72px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      z-index: 5;
+    }
+    .eyebrow {
+      font-size: 11px;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      color: var(--dim);
+      margin-bottom: 10px;
+    }
+    .title {
+      margin: 0;
+      font-size: 52px;
+      line-height: 0.95;
+      font-weight: 600;
+      letter-spacing: -0.04em;
+      color: #f5f7fa;
+    }
+    .readout {
+      text-align: right;
+    }
+    .readout-label {
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--dim);
+      margin-bottom: 10px;
+    }
+    .readout-value {
+      font-size: 44px;
+      line-height: 1;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      color: var(--text);
+      min-height: 44px;
+      transition: color 180ms ease, text-shadow 180ms ease;
+    }
+    .readout-value.hot {
+      color: #fff;
+      text-shadow: 0 0 24px rgba(255,90,61,0.35);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 14px;
+      padding: 8px 12px;
+      border: 1px solid rgba(255,255,255,0.12);
+      background: rgba(255,255,255,0.03);
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .badge::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #8fd3ff;
+      box-shadow: 0 0 10px rgba(143,211,255,0.8);
+    }
+    .panel {
+      position: absolute;
+      left: 72px;
+      right: 72px;
+      top: 170px;
+      bottom: 72px;
+      border: 1px solid rgba(255,255,255,0.07);
+      background: linear-gradient(180deg, rgba(255,255,255,0.025), rgba(255,255,255,0.01));
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
+    }
+    .panel-inner {
+      position: absolute;
+      inset: 0;
+      padding: 48px 56px 44px;
+    }
+    .captions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+    .slider-area {
+      position: absolute;
+      left: 56px;
+      right: 56px;
+      top: 92px;
+      bottom: 72px;
+    }
+    .track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      height: 2px;
+      transform: translateY(-50%);
+      background: linear-gradient(90deg, rgba(255,255,255,0.12), rgba(255,255,255,0.22), rgba(255,255,255,0.12));
+    }
+    .track-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      background: linear-gradient(90deg, rgba(255,255,255,0.55), rgba(255,255,255,0.95));
+      box-shadow: 0 0 18px rgba(255,255,255,0.18);
+    }
+    .track-fill.hot {
+      background: linear-gradient(90deg, rgba(255,255,255,0.7), #fff 60%, var(--warn));
+      box-shadow: 0 0 28px rgba(255,90,61,0.25);
+    }
+    .ruler {
+      position: absolute;
+      inset: 0;
+    }
+    .tick {
+      position: absolute;
+      top: 50%;
+      width: 1px;
+      background: rgba(255,255,255,0.18);
+      transform: translateX(-0.5px);
+    }
+    .tick.minor {
+      height: 14px;
+      margin-top: -7px;
+      background: rgba(255,255,255,0.12);
+    }
+    .tick.major {
+      height: 34px;
+      margin-top: -17px;
+      background: rgba(255,255,255,0.28);
+    }
+    .tick.recommended {
+      background: rgba(143,211,255,0.75);
+      box-shadow: 0 0 10px rgba(143,211,255,0.25);
+    }
+    .stop-label {
+      position: absolute;
+      top: calc(50% + 34px);
+      transform: translateX(-50%);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--dim);
+      white-space: nowrap;
+      transition: color 180ms ease;
+    }
+    .stop-label.active { color: #f1f5f9; }
+    .stop-label.recommended { color: rgba(143,211,255,0.85); }
+    .stop-label.final { color: rgba(255,90,61,0.8); }
+    .stop-label.active.final { color: #ff8a75; text-shadow: 0 0 16px rgba(255,90,61,0.25); }
+
+    .knob {
+      position: absolute;
+      top: 50%;
+      width: 88px;
+      height: 88px;
+      margin-left: -44px;
+      margin-top: -44px;
+      border-radius: 50%;
+      cursor: grab;
+      outline: none;
+      z-index: 10;
+      touch-action: none;
+    }
+    .knob:active { cursor: grabbing; }
+    .knob:focus-visible {
+      box-shadow: 0 0 0 2px rgba(143,211,255,0.3), 0 0 0 6px rgba(143,211,255,0.08);
+    }
+    .knob-ring, .knob-ring-2, .knob-core, .reticle-h, .reticle-v, .reticle-dot {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    .knob-ring {
+      width: 88px;
+      height: 88px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.28);
+      background: radial-gradient(circle at 50% 35%, rgba(255,255,255,0.12), rgba(255,255,255,0.02) 55%, rgba(0,0,0,0.2) 100%);
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.04), 0 12px 30px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.12);
+    }
+    .knob-ring-2 {
+      width: 62px;
+      height: 62px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    .knob-core {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.2);
+      background: radial-gradient(circle at 50% 35%, rgba(255,255,255,0.22), rgba(255,255,255,0.04) 70%);
+    }
+    .reticle-h, .reticle-v {
+      background: rgba(255,255,255,0.55);
+    }
+    .reticle-h { width: 34px; height: 1px; }
+    .reticle-v { width: 1px; height: 34px; }
+    .reticle-dot {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 10px rgba(255,255,255,0.7);
+    }
+    .knob.hot .knob-ring {
+      border-color: rgba(255,120,96,0.7);
+      box-shadow: 0 0 0 1px rgba(255,90,61,0.15), 0 0 40px rgba(255,90,61,0.18), 0 12px 30px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.12);
+    }
+    .knob.hot .reticle-dot { background: #ff7b63; box-shadow: 0 0 14px rgba(255,90,61,0.9); }
+    .knob.hot .reticle-h, .knob.hot .reticle-v { background: rgba(255,150,130,0.8); }
+
+    .rec-marker {
+      position: absolute;
+      top: calc(50% - 64px);
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .rec-marker .line {
+      width: 1px;
+      height: 22px;
+      background: rgba(143,211,255,0.55);
+    }
+    .rec-marker .tag {
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: rgba(143,211,255,0.95);
+      border: 1px solid rgba(143,211,255,0.25);
+      padding: 5px 8px;
+      background: rgba(143,211,255,0.04);
+      white-space: nowrap;
+    }
+
+    .burst-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: visible;
+      z-index: 20;
+    }
+    .shockwave {
+      position: absolute;
+      top: 50%;
+      width: 20px;
+      height: 20px;
+      margin: -10px 0 0 -10px;
+      border-radius: 50%;
+      border: 2px solid rgba(255,120,96,0.9);
+      opacity: 0;
+    }
+    .shockwave.fire {
+      animation: shock 850ms cubic-bezier(.1,.7,.2,1) forwards;
+    }
+    .shockwave.fire.delayed {
+      animation-delay: 80ms;
+      border-color: rgba(255,255,255,0.65);
+    }
+    @keyframes shock {
+      0% { opacity: 0.95; transform: scale(0.2); }
+      100% { opacity: 0; transform: scale(18); }
+    }
+    .flash {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at var(--fx-x, 50%) 50%, rgba(255,120,96,0.22), transparent 28%);
+      opacity: 0;
+    }
+    .flash.fire { animation: flash 420ms ease-out forwards; }
+    @keyframes flash {
+      0% { opacity: 0; }
+      15% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    .stage.shake {
+      animation: shake 420ms cubic-bezier(.36,.07,.19,.97);
+    }
+    @keyframes shake {
+      0%, 100% { transform: translate3d(var(--tx), var(--ty), 0) scale(var(--scale)); }
+      10% { transform: translate3d(calc(var(--tx) - 2px), calc(var(--ty) + 1px), 0) scale(var(--scale)); }
+      20% { transform: translate3d(calc(var(--tx) + 3px), calc(var(--ty) - 2px), 0) scale(var(--scale)); }
+      30% { transform: translate3d(calc(var(--tx) - 4px), calc(var(--ty) + 2px), 0) scale(var(--scale)); }
+      40% { transform: translate3d(calc(var(--tx) + 4px), calc(var(--ty) - 1px), 0) scale(var(--scale)); }
+      50% { transform: translate3d(calc(var(--tx) - 3px), calc(var(--ty) + 2px), 0) scale(var(--scale)); }
+      60% { transform: translate3d(calc(var(--tx) + 2px), calc(var(--ty) - 1px), 0) scale(var(--scale)); }
+      70% { transform: translate3d(calc(var(--tx) - 1px), calc(var(--ty) + 1px), 0) scale(var(--scale)); }
+      80% { transform: translate3d(calc(var(--tx) + 1px), calc(var(--ty) - 1px), 0) scale(var(--scale)); }
+    }
+
+    .sr-only {
+      position: absolute !important;
+      width: 1px; height: 1px;
+      padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0,0,0,0);
+      white-space: nowrap; border: 0;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .shockwave.fire, .shockwave.fire.delayed, .flash.fire, .stage.shake { animation: none !important; }
+      .readout-value, .stop-label { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="viewport">
+    <div class="stage-wrap" id="stageWrap">
+      <div class="stage" id="stage" aria-label="Effort slider instrument panel">
+        <div class="grain"></div>
+        <div class="header">
+          <div>
+            <div class="eyebrow">Instrument Panel</div>
+            <h1 class="title" id="title">Effort</h1>
+          </div>
+          <div class="readout">
+            <div class="readout-label">Current setting</div>
+            <div class="readout-value" id="readoutValue">High</div>
+            <div class="badge" id="recBadge">Recommended</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-inner">
+            <div class="captions">
+              <span id="leftCaption">Faster</span>
+              <span id="rightCaption">Smarter</span>
+            </div>
+            <div class="slider-area" id="sliderArea">
+              <div class="track">
+                <div class="track-fill" id="trackFill"></div>
+              </div>
+              <div class="ruler" id="ruler"></div>
+              <div class="rec-marker" id="recMarker" style="display:none">
+                <div class="tag" id="recTag">Recommended</div>
+                <div class="line"></div>
+              </div>
+              <div class="burst-layer" id="burstLayer">
+                <div class="flash" id="flash"></div>
+                <div class="shockwave" id="wave1"></div>
+                <div class="shockwave delayed" id="wave2"></div>
+              </div>
+              <div class="knob" id="knob" role="slider" tabindex="0" aria-label="Effort" aria-valuemin="1" aria-valuemax="6" aria-valuenow="2" aria-valuetext="High">
+                <div class="knob-ring"></div>
+                <div class="knob-ring-2"></div>
+                <div class="knob-core"></div>
+                <div class="reticle-h"></div>
+                <div class="reticle-v"></div>
+                <div class="reticle-dot"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="sr-only" id="live" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SETTINGS = {
+      stageWidth: 1280,
+      stageHeight: 800,
+      cornerRadius: 0,
+      title: "Effort",
+      leftCaption: "Faster",
+      rightCaption: "Smarter",
+      recommendedBadge: "Recommended",
+      stopNames: "Low, Medium, High, Extra, Max, Singularity",
+      recommendedStop: 3,
+      startingStop: 2,
+      burstAtTop: true,
+      shake: true,
+      sound: true,
+      volume: 70
+    };
+
+    const stops = SETTINGS.stopNames.split(",").map(s => s.trim()).filter(Boolean);
+    const stopCount = stops.length;
+    const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+
+    const stageWrap = document.getElementById("stageWrap");
+    const stage = document.getElementById("stage");
+    const sliderArea = document.getElementById("sliderArea");
+    const ruler = document.getElementById("ruler");
+    const knob = document.getElementById("knob");
+    const trackFill = document.getElementById("trackFill");
+    const readoutValue = document.getElementById("readoutValue");
+    const recBadge = document.getElementById("recBadge");
+    const recMarker = document.getElementById("recMarker");
+    const recTag = document.getElementById("recTag");
+    const live = document.getElementById("live");
+    const flash = document.getElementById("flash");
+    const wave1 = document.getElementById("wave1");
+    const wave2 = document.getElementById("wave2");
+
+    document.getElementById("title").textContent = SETTINGS.title;
+    document.getElementById("leftCaption").textContent = SETTINGS.leftCaption;
+    document.getElementById("rightCaption").textContent = SETTINGS.rightCaption;
+    recBadge.textContent = SETTINGS.recommendedBadge;
+    recTag.textContent = SETTINGS.recommendedBadge;
+    knob.setAttribute("aria-label", SETTINGS.title);
+    knob.setAttribute("aria-valuemax", String(stopCount));
+
+    stage.style.width = SETTINGS.stageWidth + "px";
+    stage.style.height = SETTINGS.stageHeight + "px";
+    stage.style.borderRadius = SETTINGS.cornerRadius + "px";
+    stageWrap.style.aspectRatio = SETTINGS.stageWidth + " / " + SETTINGS.stageHeight;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    function fitStage() {
+      const rect = stageWrap.parentElement.getBoundingClientRect();
+      const pad = 32;
+      const vw = Math.max(1, rect.width - pad);
+      const vh = Math.max(1, rect.height - pad);
+      const scale = Math.min(vw / SETTINGS.stageWidth, vh / SETTINGS.stageHeight);
+      stage.style.setProperty("--scale", scale);
+      stage.style.setProperty("--tx", "0px");
+      stage.style.setProperty("--ty", "0px");
+      stage.style.transform = `translate3d(0px,0px,0) scale(${scale})`;
+      stageWrap.style.width = Math.floor(SETTINGS.stageWidth * scale) + "px";
+      stageWrap.style.height = Math.floor(SETTINGS.stageHeight * scale) + "px";
+    }
+
+    function stopToPct(index) {
+      if (stopCount <= 1) return 0;
+      return (index / (stopCount - 1)) * 100;
+    }
+
+    const labels = [];
+    function buildRuler() {
+      ruler.innerHTML = "";
+      labels.length = 0;
+      const totalTicks = (stopCount - 1) * 10;
+      for (let i = 0; i <= totalTicks; i++) {
+        const pct = (i / totalTicks) * 100;
+        const major = i % 10 === 0;
+        const tick = document.createElement("div");
+        tick.className = "tick " + (major ? "major" : "minor");
+        const stopIndex = i / 10;
+        if (major && stopIndex === SETTINGS.recommendedStop - 1) tick.classList.add("recommended");
+        tick.style.left = pct + "%";
+        ruler.appendChild(tick);
+      }
+      for (let i = 0; i < stopCount; i++) {
+        const label = document.createElement("div");
+        label.className = "stop-label";
+        if (i === SETTINGS.recommendedStop - 1) label.classList.add("recommended");
+        if (i === stopCount - 1) label.classList.add("final");
+        label.style.left = stopToPct(i) + "%";
+        label.textContent = stops[i];
+        ruler.appendChild(label);
+        labels.push(label);
+      }
+      const recIdx = clamp(SETTINGS.recommendedStop - 1, 0, stopCount - 1);
+      recMarker.style.display = "flex";
+      recMarker.style.left = stopToPct(recIdx) + "%";
+    }
+
+    let current = clamp(SETTINGS.startingStop - 1, 0, stopCount - 1);
+    let dragging = false;
+    let audioCtx = null;
+    let lastSoundStop = current;
+    let burstArmed = current < stopCount - 1;
+
+    function ensureAudio() {
+      if (!SETTINGS.sound) return null;
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        audioCtx = new Ctx();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function gainValue() {
+      return clamp(SETTINGS.volume / 100, 0, 1);
+    }
+
+    function playTick(index) {
+      const ctx = ensureAudio();
+      if (!ctx) return;
+      const t = ctx.currentTime;
+      const out = ctx.createGain();
+      out.gain.setValueAtTime(0.0001, t);
+      out.gain.exponentialRampToValueAtTime(0.08 * gainValue(), t + 0.005);
+      out.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+      out.connect(ctx.destination);
+      const osc = ctx.createOscillator();
+      osc.type = "triangle";
+      const base = 220 + (index / Math.max(1, stopCount - 1)) * 220;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 0.92, t + 0.05);
+      osc.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.07);
+    }
+
+    function playBurst() {
+      const ctx = ensureAudio();
+      if (!ctx) return;
+      const t = ctx.currentTime;
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, t);
+      master.gain.exponentialRampToValueAtTime(0.28 * gainValue(), t + 0.01);
+      master.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+      master.connect(ctx.destination);
+
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(90, t);
+      osc.frequency.exponentialRampToValueAtTime(28, t + 0.55);
+      const oscGain = ctx.createGain();
+      oscGain.gain.setValueAtTime(0.6, t);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+      osc.connect(oscGain);
+      oscGain.connect(master);
+      osc.start(t);
+      osc.stop(t + 0.65);
+
+      const bufferSize = Math.floor(ctx.sampleRate * 0.5);
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        const decay = Math.pow(1 - i / bufferSize, 2.5);
+        data[i] = (Math.random() * 2 - 1) * decay;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      const noiseFilter = ctx.createBiquadFilter();
+      noiseFilter.type = "lowpass";
+      noiseFilter.frequency.setValueAtTime(900, t);
+      noiseFilter.frequency.exponentialRampToValueAtTime(120, t + 0.45);
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.7, t);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+      noise.connect(noiseFilter);
+      noiseFilter.connect(noiseGain);
+      noiseGain.connect(master);
+      noise.start(t);
+      noise.stop(t + 0.5);
+    }
+
+    function triggerBurst() {
+      if (!SETTINGS.burstAtTop) return;
+      if (reducedMotion.matches) return;
+      const pct = stopToPct(stopCount - 1);
+      const x = pct + "%";
+      [wave1, wave2].forEach(w => {
+        w.style.left = x;
+        w.classList.remove("fire");
+        void w.offsetWidth;
+        w.classList.add("fire");
+      });
+      flash.style.setProperty("--fx-x", x);
+      flash.classList.remove("fire");
+      void flash.offsetWidth;
+      flash.classList.add("fire");
+
+      if (SETTINGS.shake) {
+        stage.classList.remove("shake");
+        void stage.offsetWidth;
+        stage.classList.add("shake");
+      }
+      if (SETTINGS.sound) playBurst();
+    }
+
+    function updateUI(announce) {
+      const pct = stopToPct(current);
+      knob.style.left = pct + "%";
+      trackFill.style.width = pct + "%";
+      readoutValue.textContent = stops[current] || "";
+      const isTop = current === stopCount - 1;
+      readoutValue.classList.toggle("hot", isTop);
+      knob.classList.toggle("hot", isTop);
+      trackFill.classList.toggle("hot", isTop);
+      knob.setAttribute("aria-valuenow", String(current + 1));
+      knob.setAttribute("aria-valuetext", stops[current] || "");
+      labels.forEach((l, i) => l.classList.toggle("active", i === current));
+      if (announce) live.textContent = SETTINGS.title + ": " + stops[current];
+    }
+
+    function setStop(next, opts = {}) {
+      const idx = clamp(Math.round(next), 0, stopCount - 1);
+      if (idx === current && !opts.force) return;
+      const prev = current;
+      current = idx;
+      updateUI(true);
+
+      const moved = prev !== idx;
+      if (moved && SETTINGS.sound && !reducedMotion.matches) {
+        if (!(idx === stopCount - 1 && SETTINGS.burstAtTop)) playTick(idx);
+      }
+      if (idx === stopCount - 1 && burstArmed) {
+        triggerBurst();
+        burstArmed = false;
+      } else if (idx < stopCount - 1) {
+        burstArmed = true;
+      }
+    }
+
+    function pctFromPointer(clientX) {
+      const rect = sliderArea.getBoundingClientRect();
+      const x = clamp(clientX - rect.left, 0, rect.width);
+      const ratio = rect.width === 0 ? 0 : x / rect.width;
+      return ratio * (stopCount - 1);
+    }
+
+    knob.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      knob.setPointerCapture(e.pointerId);
+      ensureAudio();
+      setStop(pctFromPointer(e.clientX));
+    });
+    knob.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      setStop(pctFromPointer(e.clientX));
+    });
+    function endDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      if (e && e.pointerId != null) knob.releasePointerCapture(e.pointerId);
+      setStop(current);
+    }
+    knob.addEventListener("pointerup", endDrag);
+    knob.addEventListener("pointercancel", endDrag);
+
+    sliderArea.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("#knob")) return;
+      ensureAudio();
+      setStop(pctFromPointer(e.clientX));
+      knob.focus();
+    });
+
+    knob.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); setStop(current + 1); }
+      else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); setStop(current - 1); }
+      else if (e.key === "Home") { e.preventDefault(); setStop(0); }
+      else if (e.key === "End") { e.preventDefault(); setStop(stopCount - 1); }
+    });
+
+    const ro = new ResizeObserver(fitStage);
+    ro.observe(stageWrap.parentElement);
+    window.addEventListener("resize", fitStage);
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", fitStage);
+    buildRuler();
+    fitStage();
+    updateUI(false);
+    if (reducedMotion.matches) {
+      // Respect reduced motion: hold the first frame instead of animating.
+      burstArmed = current < stopCount - 1;
+    }
+  </script>
+</body>
+</html>
